@@ -228,10 +228,12 @@ Install supported provider CLIs from inside the Flatpak sandbox:
 flatpak run --command=t3code-install-provider com.t3tools.t3code codex
 flatpak run --command=t3code-install-provider com.t3tools.t3code claude
 flatpak run --command=t3code-install-provider com.t3tools.t3code opencode
+flatpak run --command=t3code-install-provider com.t3tools.t3code pi
 ```
 
-The helper only accepts `codex`, `claude`, or `opencode`, and installs the
-mapped npm package into the same app-owned npm prefix used by the launcher.
+The helper accepts `codex`, `claude`, `opencode`, or `pi`, and installs the
+mapped npm package into the same app-owned npm prefix used by the launcher. The
+Pi package is installed with npm lifecycle scripts disabled.
 Grok and Cursor agent installs are intentionally not supported by this helper.
 For Codex, the helper stops if an app-private `~/.local/bin/codex` would take
 precedence over that npm install. T3 Code does not update existing/custom

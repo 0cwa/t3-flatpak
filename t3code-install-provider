@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'usage: t3code-install-provider {codex|claude|opencode}' >&2
+  printf '%s\n' 'usage: t3code-install-provider {codex|claude|opencode|pi}' >&2
 }
 
 if [[ "$#" -ne 1 ]]; then
@@ -19,6 +19,9 @@ case "$1" in
     ;;
   opencode)
     package='opencode-ai'
+    ;;
+  pi)
+    package='@earendil-works/pi-coding-agent'
     ;;
   *)
     usage
@@ -51,5 +54,9 @@ if [[ "$1" == codex ]]; then
 fi
 
 mkdir -p "$NPM_CONFIG_PREFIX" "$NPM_CONFIG_CACHE"
+
+if [[ "$1" == pi ]]; then
+  exec npm install -g --ignore-scripts "${package}@latest"
+fi
 
 exec npm install -g "${package}@latest"
