@@ -34,6 +34,14 @@ REPLACEMENTS = (
 PREVIEW_SPAWN_PATTERN = re.compile(
     r'spawner\.spawn\((?P<command>make(?:\$\d+)?)\(input\.executable, \[\n\t\t"--headless=new",'
 )
+PATCHED_PREVIEW_SPAWN_PATTERN = re.compile(
+    r'spawner\.spawn\(make(?:\$\d+)?\("/app/lib/t3-preview/launch\.mjs", \[\n'
+    r'\t\t`--t3-browser-executable=\$\{input\.executable\}`,'
+    r'\n\t\t"--headless=new",'
+)
+ACTIVE_PREVIEW_SPAWN_PATTERN = re.compile(
+    rf'(?:{PREVIEW_SPAWN_PATTERN.pattern})|(?:{PATCHED_PREVIEW_SPAWN_PATTERN.pattern})'
+)
 ANDROID_DURATION_PATTERN = re.compile(
     r'const SCREENSHOT_TIMEOUT = (?P<seconds>seconds(?:\$\d+)?)\(20\);'
 )
@@ -506,7 +514,7 @@ def resolve_modules(modules):
     active = active_module_paths(modules, _dependencies=dependencies)
     server = _unique_module(modules, active, (
         re.compile(r"\bexport \{ (?:runServer|runServer\$\d+ as runServer) \};"),
-        "const loadPlaywright =", PREVIEW_SPAWN_PATTERN,
+        "const loadPlaywright =", ACTIVE_PREVIEW_SPAWN_PATTERN,
     ), "preview server")
     # A second runtime is also reachable through local CLI commands. Only the
     # runtime actually imported by the selected server can carry these patches.

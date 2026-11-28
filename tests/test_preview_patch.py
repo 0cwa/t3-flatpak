@@ -127,6 +127,11 @@ class PreviewPatchTests(unittest.TestCase):
                 self.assertEqual((resolved["server"], resolved["runtime"]), (server, runtime))
                 PATCH.patch_archive(archive)
                 updated = PATCH.read_archive_modules(archive)
+                # The installed-package checks resolve this already-patched
+                # archive before runtime instrumentation. Keep that boundary
+                # covered alongside the original build-time resolution.
+                installed = PATCH.resolve_archive(archive)
+                self.assertEqual((installed["server"], installed["runtime"]), (server, runtime))
                 self.assertIn(f'spawner.spawn(make${symbol}("{PATCH.HELPER}",', updated[server])
                 self.assertIn("const unrelatedNewFeature = true;", updated[server])
                 self.assertIn("seconds$8(45)", updated[runtime])
