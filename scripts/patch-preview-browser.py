@@ -521,8 +521,14 @@ def resolve_modules(modules):
         # Installed archives may already be patched. Treat that as one
         # complete contract: a rewritten spawn with missing isolation or
         # transfer rewrites must not pass the installed resolver.
+        adapter_import = (
+            'import { isolatedPlaywright, stageUploads, saveDownload } '
+            'from "/app/lib/t3-preview/adapter.mjs";'
+        )
+        if len(syntax_matches(server_source, re.compile(re.escape(adapter_import)))) != 1:
+            raise ValueError("Installed preview patch is incomplete")
         for _, replacement in REPLACEMENTS:
-            if server_source.count(replacement) != 1:
+            if len(syntax_matches(server_source, re.compile(re.escape(replacement)))) != 1:
                 raise ValueError("Installed preview patch is incomplete")
     # A second runtime is also reachable through local CLI commands. Only the
     # runtime actually imported by the selected server can carry these patches.

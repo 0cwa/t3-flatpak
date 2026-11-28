@@ -252,11 +252,25 @@ export function documentation() { return "from ./description.mjs"; }
     def test_installed_resolver_rejects_partial_already_patched_server(self):
         modules, server, _ = integration_modules()
         modules[server] = PATCH.patch_server(modules[server])
+        patched_server = modules[server]
         # Model an archive whose spawn rewrite survived but one required
         # isolation/transfer rewrite is missing.
         modules[server] = modules[server].replace(PATCH.REPLACEMENTS[0][1], PATCH.REPLACEMENTS[0][0])
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            with self.assertRaisesRegex(ValueError, "Installed preview patch is incomplete"):
+                PATCH.resolve_archive(archive)
+
+            # Comments cannot stand in for a missing shipped rewrite or adapter import.
+            modules[server] = patched_server.replace(
+                PATCH.REPLACEMENTS[2][1], "/* " + PATCH.REPLACEMENTS[2][1] + " */"
+            ).replace(
+                'import { isolatedPlaywright, stageUploads, saveDownload } '
+                'from "/app/lib/t3-preview/adapter.mjs";\n',
+                "// import { isolatedPlaywright, stageUploads, saveDownload } "
+                'from "/app/lib/t3-preview/adapter.mjs";\n'
+            )
             write_archive(archive, modules)
             with self.assertRaisesRegex(ValueError, "Installed preview patch is incomplete"):
                 PATCH.resolve_archive(archive)
