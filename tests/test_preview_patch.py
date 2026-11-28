@@ -14,7 +14,6 @@ SPEC = importlib.util.spec_from_file_location("preview_patch", ROOT / "scripts/p
 PATCH = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PATCH)
 
-
 def write_archive(path, modules):
     header = {"files": {}}
     payload = bytearray()
@@ -36,15 +35,11 @@ def integration_modules(suffix="new", symbol="901"):
     """Small contract fixtures with regenerated filenames and symbol numbers."""
     server = PATCH.MODULE_ROOT + f"server-{suffix}.mjs"
     runtime = PATCH.MODULE_ROOT + f"runtime-{suffix}.mjs"
-    identity = PATCH.ANTIGRAVITY_CLIENT_BEFORE.replace("version$1", "version$18").replace(
-        "\t\tversion\n", "\t\tversion$27\n"
-    ).replace("compareVersions(", "compareVersions$33(")
     server_source = "\n".join([
         f'import {{ evaluatePullRequestWatch }} from "./runtime-{suffix}.mjs";',
         "const runServer = null; export { runServer };",
         *(before for before, _ in PATCH.REPLACEMENTS),
         f'spawner.spawn(make${symbol}(input.executable, [\n\t\t"--headless=new",',
-        identity,
     ])
     runtime_source = "\n".join([
         "function evaluatePullRequestWatch() {}",
@@ -84,17 +79,6 @@ class PreviewPatchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site"):
                     PATCH.patch_android_device_operations(source + site)
 
-    def test_antigravity_identity_patch_rejects_moved_or_duplicated_sites(self):
-        source = PATCH.ANTIGRAVITY_CLIENT_BEFORE
-        result = PATCH.patch_antigravity_client(source)
-        self.assertIn('name: "t3-code"', result)
-        self.assertNotIn('name: "zed"', result)
-        self.assertNotIn('OPEN_MODEL_ACCESS_RELEASE', result)
-        for changed in ("changed upstream", source + source):
-            with self.subTest(source=changed):
-                with self.assertRaisesRegex(ValueError, "exactly one reviewed client identity"):
-                    PATCH.patch_antigravity_client(changed)
-
     def test_pr_watch_goal_delivery_preserves_routing_guards(self):
         source = PATCH.PR_WATCH_GOAL_BEFORE + "\n" + PATCH.PR_WATCH_GOAL_GATE_BEFORE
         result = PATCH.patch_pr_watch_delivery(source)
@@ -120,8 +104,6 @@ class PreviewPatchTests(unittest.TestCase):
                 PATCH.patch_archive(archive)
                 updated = PATCH.read_archive_modules(archive)
                 self.assertIn(f'spawner.spawn(make${symbol}("{PATCH.HELPER}",', updated[server])
-                self.assertIn('version: version$27', updated[server])
-                self.assertNotIn('name: "zed"', updated[server])
                 self.assertIn("const unrelatedNewFeature = true;", updated[server])
                 self.assertIn("seconds$8(45)", updated[runtime])
                 self.assertIn(PATCH.ANDROID_HUB_SPAWN_AFTER, updated[runtime])
@@ -136,7 +118,6 @@ class PreviewPatchTests(unittest.TestCase):
         cases = (
             (server, PATCH.REPLACEMENTS[0][0], 'const loadPlaywright = () => require("different-library");'),
             (server, 'input.executable, [\n\t\t"--headless=new",', 'input.otherExecutable, [\n\t\t"--headless=new",'),
-            (server, 'name: "zed"', 'name: "another-client"'),
             (runtime, PATCH.PR_WATCH_COMPLETION_REPLACEMENTS[0][0], "changed completion behavior"),
             (runtime, PATCH.PR_WATCH_GOAL_GATE_BEFORE, "changed delivery behavior"),
             (runtime, PATCH.ANDROID_HUB_SPAWN_BEFORE, "changed device hub arguments"),

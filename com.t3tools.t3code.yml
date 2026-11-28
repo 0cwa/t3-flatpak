@@ -222,9 +222,9 @@ modules:
         path: com.t3tools.t3code.metainfo.xml
 
       - type: file
-        url: https://github.com/pingdotgg/t3code/releases/download/v0.1.11/T3-Code-x86_64.AppImage
+        url: https://github.com/pingdotgg/t3code/releases/download/v0.1.13/T3-Code-x86_64.AppImage
         dest-filename: T3-Code.AppImage
-        sha256: 8baa06a7bbaa3f729d69466fb211ed7006d6a6e4d800b9ecdacd831fd1686b14
+        sha256: dac1bbe9e93c1a5fb0942332befa998597f6a086232a87766ef5d8235a44f56d
         only-arches: [x86_64]
         x-checker-data:
           type: electron-updater

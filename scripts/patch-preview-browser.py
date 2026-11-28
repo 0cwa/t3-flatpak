@@ -40,6 +40,9 @@ ANDROID_DURATION_PATTERN = re.compile(
 ANDROID_MISSING_SDK_BEFORE = (
     "Android SDK was not found. Install it with Android Studio or set ANDROID_HOME to your SDK directory."
 )
+ANDROID_MISSING_SDK_BEFORE_013 = (
+    "Android SDK was not found. Install it with Android Studio or set ANDROID_HOME on the SSH host."
+)
 ANDROID_MISSING_SDK_AFTER = (
     "Android SDK is missing in this Flatpak. Check it with: "
     "flatpak run --command=t3code-android-diagnostics com.t3tools.t3code. "
@@ -52,6 +55,16 @@ ANDROID_HUB_SPAWN_AFTER = (
     '\t\t\t\t...(hostPlatform === "linux" ? ["--import", "/app/lib/t3-android/device-hub.mjs"] : []),\n'
     + ANDROID_HUB_SPAWN_BEFORE
 )
+ANDROID_NODE_ARGS_BEFORE = '''const deviceHubNodeArgs = (entryPath, platform) => platform === "win32" ? [
+	"--import",
+	`data:text/javascript,${encodeURIComponent(WINDOWS_EMULATOR_PRELOAD)}`,
+	entryPath
+] : [entryPath];'''
+ANDROID_NODE_ARGS_AFTER = '''const deviceHubNodeArgs = (entryPath, platform) => platform === "win32" ? [
+	"--import",
+	`data:text/javascript,${encodeURIComponent(WINDOWS_EMULATOR_PRELOAD)}`,
+	entryPath
+] : platform === "linux" ? ["--import", "/app/lib/t3-android/device-hub.mjs", entryPath] : [entryPath];'''
 ANDROID_SHUTDOWN_BEFORE = 'hubJson(request, HubActionResult, "shutdown")'
 # Expo's Android shutdown waits up to 30 seconds after the console command.
 ANDROID_SHUTDOWN_AFTER = 'hubJson(request, HubActionResult, "shutdown", device.platform === "android" ? seconds(45) : void 0)'
@@ -62,55 +75,47 @@ def patch_android_device_operations(source):
     if len(durations) != 1:
         raise ValueError("Android device patch expected exactly one duration helper")
     shutdown = ANDROID_SHUTDOWN_AFTER.replace("seconds(45)", durations[0]["seconds"] + "(45)")
-    return apply_contracts(source, (
-        (json.dumps(ANDROID_MISSING_SDK_BEFORE), json.dumps(ANDROID_MISSING_SDK_AFTER)),
-        (ANDROID_HUB_SPAWN_BEFORE, ANDROID_HUB_SPAWN_AFTER),
-        (ANDROID_SHUTDOWN_BEFORE, shutdown),
-    ), "Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+    messages = (ANDROID_MISSING_SDK_BEFORE, ANDROID_MISSING_SDK_BEFORE_013)
+    message_pattern = re.compile(r'''(?P<quote>["'])(?P<message>''' + "|".join(
+        re.escape(message) for message in messages
+    ) + r''')(?P=quote)''')
+    # Keep the failure reason useful in both the original and 0.1.13 source.
+    message_matches = syntax_matches(source, message_pattern)
+    if len(message_matches) != 1:
+        raise ValueError("Android device patch expected exactly one missing-SDK reason")
+    match = message_matches[0]
+    quote = match["quote"]
+    escaped = ANDROID_MISSING_SDK_AFTER.replace("\\", "\\\\").replace(quote, "\\" + quote)
+    source = source[:match.start()] + quote + escaped + quote + source[match.end():]
+
+    old_hub_sites = syntax_matches(source, re.compile(re.escape(ANDROID_HUB_SPAWN_BEFORE)))
+    new_hub_sites = syntax_matches(source, re.compile(re.escape(ANDROID_NODE_ARGS_BEFORE)))
+    if len(old_hub_sites) == 1 and not new_hub_sites:
+        source = apply_contracts(source, ((ANDROID_HUB_SPAWN_BEFORE, ANDROID_HUB_SPAWN_AFTER),),
+                                 "Android device patch expected exactly one reviewed hub spawn site")
+    elif not old_hub_sites and len(new_hub_sites) == 1:
+        source = apply_contracts(source, ((ANDROID_NODE_ARGS_BEFORE, ANDROID_NODE_ARGS_AFTER),),
+                                 "Android device patch expected exactly one reviewed Node argument helper")
+    else:
+        raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+
+    old_shutdown_sites = syntax_matches(source, re.compile(re.escape(ANDROID_SHUTDOWN_BEFORE)))
+    if len(old_shutdown_sites) == 1:
+        source = apply_contracts(source, ((ANDROID_SHUTDOWN_BEFORE, shutdown),),
+                                 "Android device patch expected exactly one reviewed shutdown site")
+    elif not old_shutdown_sites:
+        # v0.1.13 moved the timeout into DeviceHubOperations and already uses
+        # 45 seconds for Android shutdowns, so that behavior needs no rewrite.
+        timeout = syntax_matches(source, re.compile(r"const ANDROID_SHUTDOWN_TIMEOUT = seconds\(45\);"))
+        use = syntax_matches(source, re.compile(r"ANDROID_SHUTDOWN_TIMEOUT\)\.pipe\(catch_\(\(cause\) => emulatorExited\("))
+        if len(timeout) != 1 or len(use) != 1:
+            raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+    else:
+        raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+    return source
 
 # T3 0.1.11 already keeps check delivery independent of comment API failures.
 # The installed runtime test retains those regression cases without a patch.
-
-# ACP clients must identify themselves as T3 Code for every runtime version.
-# Google, not a substituted editor identity, determines the available models.
-ANTIGRAVITY_CLIENT_COMMENT = "/** Older releases offer non-Gemini models only to allowlisted clients such as Zed. */\n"
-ANTIGRAVITY_CLIENT_BEFORE = '''function antigravityClientInfo(version$1) {
-\tconst parsed = parseAntigravityVersion(version$1);
-\treturn parsed !== void 0 && compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0 ? {
-\t\tname: "t3-code",
-\t\ttitle: "T3 Code",
-\t\tversion
-\t} : {
-\t\tname: "zed",
-\t\tversion: "0.0.0"
-\t};
-}'''
-ANTIGRAVITY_CLIENT_AFTER = '''function antigravityClientInfo() {
-\treturn { name: "t3-code", title: "T3 Code", version };
-}'''
-ANTIGRAVITY_CLIENT_PATTERN = re.compile(
-    re.escape(ANTIGRAVITY_CLIENT_BEFORE)
-    .replace(re.escape("version$1"), r"(?P<argument>version(?:\$\d+)?)", 1)
-    .replace(re.escape("version$1"), r"(?P=argument)")
-    .replace(re.escape("\t\tversion\n"), r"\t\t(?P<version>version(?:\$\d+)?)\n")
-    .replace(re.escape("compareVersions"), r"compareVersions(?:\$\d+)?")
-)
-
-
-def patch_antigravity_client(source):
-    matches = syntax_matches(source, ANTIGRAVITY_CLIENT_PATTERN)
-    declarations = syntax_matches(source, re.compile(r"\bfunction antigravityClientInfo\("))
-    if len(matches) != 1 or len(declarations) != 1:
-        raise ValueError("Antigravity patch expected exactly one reviewed client identity")
-    match = matches[0]
-    after = ANTIGRAVITY_CLIENT_AFTER.replace(
-        ', version };', ', version: ' + match["version"] + ' };'
-    ) if match["version"] != "version" else ANTIGRAVITY_CLIENT_AFTER
-    prefix = source[:match.start()]
-    if prefix.endswith(ANTIGRAVITY_CLIENT_COMMENT):
-        prefix = prefix[:-len(ANTIGRAVITY_CLIENT_COMMENT)]
-    return prefix + after + source[match.end():]
-
 
 PR_WATCH_COMPLETION_REPLACEMENTS = (
     (
@@ -159,7 +164,8 @@ def patch_pr_watch_completion(source):
 
 PR_WATCH_GOAL_BEFORE = (
     '\t\tconst commandNotice = noticeKind === "command" && command.creationSource === "server";\n'
-    '\t\tif (!freshContext && (delegatedCompletion !== void 0 ? '
+    '\t\tif (!freshContext && command.steerFollowUpOfRunId === void 0 && !isSlashCommand(command) && '
+    '(delegatedCompletion !== void 0 ? '
     'delegatedCompletion.taskIds.every((id) => projection.subagents.find((task) => '
     'task.id === id)?.completionWake === "always") : noticeKind === "delegated_task" || commandNotice)) {'
 )
@@ -168,7 +174,8 @@ PR_WATCH_GOAL_AFTER = (
     '\t\tconst prWatchNotice = noticeKind === "monitor" && command.creationSource === "server" '
     '&& command.messageId.startsWith("message:pr-watch:");\n'
     '\t\tconst goalNotice = commandNotice || prWatchNotice;\n'
-    '\t\tif (!freshContext && (delegatedCompletion !== void 0 ? '
+    '\t\tif (!freshContext && command.steerFollowUpOfRunId === void 0 && !isSlashCommand(command) && '
+    '(delegatedCompletion !== void 0 ? '
     'delegatedCompletion.taskIds.every((id) => projection.subagents.find((task) => '
     'task.id === id)?.completionWake === "always") : noticeKind === "delegated_task" || goalNotice)) {'
 )
@@ -499,7 +506,7 @@ def resolve_modules(modules):
     active = active_module_paths(modules, _dependencies=dependencies)
     server = _unique_module(modules, active, (
         re.compile(r"\bexport \{ (?:runServer|runServer\$\d+ as runServer) \};"),
-        "const loadPlaywright =", "function antigravityClientInfo(",
+        "const loadPlaywright =", PREVIEW_SPAWN_PATTERN,
     ), "preview server")
     # A second runtime is also reachable through local CLI commands. Only the
     # runtime actually imported by the selected server can carry these patches.
@@ -569,7 +576,7 @@ def patch_archive(filename):
     # Resolve and validate every patch in memory first. A changed contract must
     # leave the complete original archive untouched, including its integrity.
     replacements = {
-        server: patch_antigravity_client(patch_server(sources[server])).encode(),
+        server: patch_server(sources[server]).encode(),
         runtime: patch_android_device_operations(patch_pr_watch_delivery(patch_pr_watch_completion(sources[runtime]))).encode(),
     }
     rewrite_archive(Path(filename), replacements)

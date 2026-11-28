@@ -48,7 +48,7 @@ SYMBOLS = {
         "resolveAntigravityInstanceDirectories", "antigravityAuthConfigIssue",
         "isAntigravitySignInRequiredError",
     )},
-    **{name: (ACP, name) for name in ("antigravityClientInfo", "makeAntigravityAcpRuntime")},
+    "makeAntigravityAcpRuntime": (ACP, "makeAntigravityAcpRuntime"),
 }
 
 
@@ -178,7 +178,7 @@ def build_instrumentation(resolved, archive_base):
 
     agy_fields = {name: name for name in (
         "prepareAntigravityProfile", "buildAntigravityAcpSpawnInput",
-        "resolveAntigravityInstanceDirectories", "antigravityClientInfo",
+        "resolveAntigravityInstanceDirectories",
         "antigravityAuthConfigIssue", "isAntigravitySignInRequiredError",
         "makeAntigravityAcpRuntime", "ChildProcessSpawner", "cliArchiveTarCommand",
         "gen", "scoped", "map", "succeed",

@@ -11,6 +11,8 @@ cp -a --reflink=auto "$app_location/files" "$test_root/app"
 mkdir "$test_root/home" "$test_root/tmp"
 
 # Resolve test exports from the live server graph in a disposable archive.
+python3 "$tests_dir/check-antigravity-no-quota-probe.py" \
+    "$test_root/app/bin/t3code/resources/app.asar"
 python3 "$tests_dir/instrument-preview-browser.py" \
     "$test_root/app/bin/t3code/resources/app.asar" "$test_root"
 python3 - "$test_root" <<'PYFIXTURE'
