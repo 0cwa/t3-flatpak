@@ -53,12 +53,14 @@ async function parent(args) {
     `--sandbox-expose-path=${visibleProfile}`,
     ...(transfer ? [`--sandbox-expose-path=${exposedPath(transfer)}`] : []),
     "--forward-fd=3", "--forward-fd=4", "--forward-fd=5",
-    ...(process.env.T3_PREVIEW_CDP_DIAGNOSTICS === "synthetic-html"
-      ? ["--env=T3_PREVIEW_CDP_DIAGNOSTICS=synthetic-html"] : []),
     "/usr/bin/env", "-i", "PATH=/app/bin:/usr/bin", "HOME=/tmp/home", "LANG=C.UTF-8", "TMPDIR=/tmp",
     "XDG_CONFIG_HOME=/tmp/config", "XDG_CACHE_HOME=/tmp/cache", "XDG_DATA_HOME=/tmp/data", "XDG_RUNTIME_DIR=/tmp/run",
+    ...(process.env.T3_PREVIEW_CDP_DIAGNOSTICS === "synthetic-html"
+      ? ["T3_PREVIEW_CDP_DIAGNOSTICS=synthetic-html"] : []),
     "/app/bin/node", "--input-type=module", "--eval",
-    fs.readFileSync(new URL("./cdp-trace.mjs", import.meta.url), "utf8").replace("export function", "function") +
+    (process.env.T3_PREVIEW_CDP_DIAGNOSTICS === "synthetic-html"
+      ? fs.readFileSync(new URL("./cdp-trace.mjs", import.meta.url), "utf8").replace("export function", "function")
+      : "") +
       "\n" + fs.readFileSync(new URL("./supervisor.mjs", import.meta.url), "utf8"),
     "--", visibleExecutable, ...chromeArgs,
   ];
