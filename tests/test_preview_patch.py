@@ -14,7 +14,6 @@ SPEC = importlib.util.spec_from_file_location("preview_patch", ROOT / "scripts/p
 PATCH = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PATCH)
 
-
 def write_archive(path, modules):
     header = {"files": {}}
     payload = bytearray()
@@ -36,15 +35,11 @@ def integration_modules(suffix="new", symbol="901"):
     """Small contract fixtures with regenerated filenames and symbol numbers."""
     server = PATCH.MODULE_ROOT + f"server-{suffix}.mjs"
     runtime = PATCH.MODULE_ROOT + f"runtime-{suffix}.mjs"
-    identity = PATCH.ANTIGRAVITY_CLIENT_BEFORE.replace("version$1", "version$18").replace(
-        "\t\tversion\n", "\t\tversion$27\n"
-    ).replace("compareVersions(", "compareVersions$33(")
     server_source = "\n".join([
         f'import {{ evaluatePullRequestWatch }} from "./runtime-{suffix}.mjs";',
         "const runServer = null; export { runServer };",
         *(before for before, _ in PATCH.REPLACEMENTS),
         f'spawner.spawn(make${symbol}(input.executable, [\n\t\t"--headless=new",',
-        identity,
     ])
     runtime_source = "\n".join([
         "function evaluatePullRequestWatch() {}",
@@ -84,16 +79,29 @@ class PreviewPatchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site"):
                     PATCH.patch_android_device_operations(source + site)
 
-    def test_antigravity_identity_patch_rejects_moved_or_duplicated_sites(self):
-        source = PATCH.ANTIGRAVITY_CLIENT_BEFORE
-        result = PATCH.patch_antigravity_client(source)
-        self.assertIn('name: "t3-code"', result)
-        self.assertNotIn('name: "zed"', result)
-        self.assertNotIn('OPEN_MODEL_ACCESS_RELEASE', result)
-        for changed in ("changed upstream", source + source):
-            with self.subTest(source=changed):
-                with self.assertRaisesRegex(ValueError, "exactly one reviewed client identity"):
-                    PATCH.patch_antigravity_client(changed)
+    def test_android_node_arguments_preserve_platform_preloads_and_shutdown_timeout(self):
+        source = "\n".join((
+            PATCH.ANDROID_NODE_ARGS_BEFORE,
+            "const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);",
+            'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
+            json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE_013),
+            "const SCREENSHOT_TIMEOUT = seconds(20);",
+        ))
+        result = PATCH.patch_android_device_operations(source)
+        self.assertIn(PATCH.ANDROID_NODE_ARGS_AFTER, result)
+        self.assertIn('platform === "linux" ? ["--import", "/app/lib/t3-android/device-hub.mjs", entryPath]', result)
+        self.assertIn('platform === "win32" ? [\n\t"--import",\n\t`data:text/javascript,${encodeURIComponent(WINDOWS_EMULATOR_PRELOAD)}`,\n\tentryPath', result)
+        self.assertIn(': [entryPath];', result)
+        self.assertIn("const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);", result)
+        self.assertEqual(result.count("ANDROID_SHUTDOWN_TIMEOUT).pipe"), 1)
+
+        for invalid in (source.replace(PATCH.ANDROID_NODE_ARGS_BEFORE, "changed helper"),
+                        source + PATCH.ANDROID_NODE_ARGS_BEFORE,
+                        source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);", ""),
+                        source.replace("ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))", "")):
+            with self.subTest(invalid=invalid[-80:]):
+                with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site / missing-SDK reason"):
+                    PATCH.patch_android_device_operations(invalid)
 
     def test_pr_watch_goal_delivery_preserves_routing_guards(self):
         source = PATCH.PR_WATCH_GOAL_BEFORE + "\n" + PATCH.PR_WATCH_GOAL_GATE_BEFORE
@@ -119,9 +127,12 @@ class PreviewPatchTests(unittest.TestCase):
                 self.assertEqual((resolved["server"], resolved["runtime"]), (server, runtime))
                 PATCH.patch_archive(archive)
                 updated = PATCH.read_archive_modules(archive)
+                # The installed-package checks resolve this already-patched
+                # archive before runtime instrumentation. Keep that boundary
+                # covered alongside the original build-time resolution.
+                installed = PATCH.resolve_archive(archive)
+                self.assertEqual((installed["server"], installed["runtime"]), (server, runtime))
                 self.assertIn(f'spawner.spawn(make${symbol}("{PATCH.HELPER}",', updated[server])
-                self.assertIn('version: version$27', updated[server])
-                self.assertNotIn('name: "zed"', updated[server])
                 self.assertIn("const unrelatedNewFeature = true;", updated[server])
                 self.assertIn("seconds$8(45)", updated[runtime])
                 self.assertIn(PATCH.ANDROID_HUB_SPAWN_AFTER, updated[runtime])
@@ -136,7 +147,6 @@ class PreviewPatchTests(unittest.TestCase):
         cases = (
             (server, PATCH.REPLACEMENTS[0][0], 'const loadPlaywright = () => require("different-library");'),
             (server, 'input.executable, [\n\t\t"--headless=new",', 'input.otherExecutable, [\n\t\t"--headless=new",'),
-            (server, 'name: "zed"', 'name: "another-client"'),
             (runtime, PATCH.PR_WATCH_COMPLETION_REPLACEMENTS[0][0], "changed completion behavior"),
             (runtime, PATCH.PR_WATCH_GOAL_GATE_BEFORE, "changed delivery behavior"),
             (runtime, PATCH.ANDROID_HUB_SPAWN_BEFORE, "changed device hub arguments"),
@@ -238,6 +248,40 @@ export function documentation() { return "from ./description.mjs"; }
                     PATCH.patch_server(source.replace(before, "changed upstream"))
                 with self.assertRaises(ValueError):
                     PATCH.patch_server(source + before)
+
+    def test_installed_resolver_rejects_partial_already_patched_server(self):
+        modules, server, _ = integration_modules()
+        modules[server] = PATCH.patch_server(modules[server])
+        patched_server = modules[server]
+        # Model an archive whose spawn rewrite survived but one required
+        # isolation/transfer rewrite is missing.
+        modules[server] = modules[server].replace(PATCH.REPLACEMENTS[0][1], PATCH.REPLACEMENTS[0][0])
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            with self.assertRaisesRegex(ValueError, "Installed preview patch is incomplete"):
+                PATCH.resolve_archive(archive)
+
+            # Comments cannot stand in for a missing shipped rewrite or adapter import.
+            modules[server] = patched_server.replace(
+                PATCH.REPLACEMENTS[2][1], "/* " + PATCH.REPLACEMENTS[2][1] + " */"
+            ).replace(
+                'import { isolatedPlaywright, stageUploads, saveDownload } '
+                'from "/app/lib/t3-preview/adapter.mjs";\n',
+                "// import { isolatedPlaywright, stageUploads, saveDownload } "
+                'from "/app/lib/t3-preview/adapter.mjs";\n'
+            )
+            write_archive(archive, modules)
+            with self.assertRaisesRegex(ValueError, "Installed preview patch is incomplete"):
+                PATCH.resolve_archive(archive)
+
+    def test_unpatched_server_still_resolves_for_build_patch(self):
+        modules, server, runtime = integration_modules()
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            self.assertEqual(PATCH.resolve_archive(archive)["server"], server)
+            self.assertTrue(PATCH.patch_server(modules[server]).startswith("import "))
 
     def test_missing_sdk_reason_is_replaced_once_with_packaged_commands(self):
         source = "\n".join(

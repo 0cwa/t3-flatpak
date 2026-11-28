@@ -137,6 +137,7 @@ async function route(overrides = {}) {
     activeAttemptId: "attempt", userMessageId: "active-message" };
   return runPromise(prWatchDeliveryTest({
     command: { threadId: "test-thread", messageId, createdBy: "agent", creationSource: source,
+      text: "", attachments: [],
       notification: { source: { kind: noticeKind } } },
     projection: { runs: active ? [activeRun] : [],
       providerThreads: [{ id: "provider-thread", providerSessionId: "session", goal: { status: goalStatus } }],

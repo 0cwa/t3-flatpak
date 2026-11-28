@@ -50,13 +50,6 @@ try {
   assert.deepEqual((await runTar(["-xOzf", archive, "antigravity"])).stdout,
     Buffer.concat([Buffer.from("Antigravity archive fixture\n"), Buffer.from([0, 255, 128, 10])]));
 
-  for (const version of [undefined, null, "", "invalid", "1.4.5", "1.5.0", "1.5.15"]) {
-    const identity = t.antigravityClientInfo(version);
-    assert.equal(identity.name, "t3-code", `Client identity must remain honest for ${version}`);
-    assert.equal(identity.title, "T3 Code");
-    assert(identity.version);
-  }
-
   const directories = await Promise.all(["Antigravity", "antigravity"].map(
     (instance) => run(t.resolveAntigravityInstanceDirectories(stateDir, instance)),
   ));
@@ -103,7 +96,8 @@ try {
   assert.equal(spawn.env.GEMINI_HOME, profiles[0].geminiHome);
   assert.equal(spawn.env.TMPDIR, profiles[0].tempDirectory);
   assert.equal(spawn.env.AGY_ACP_FORCE_FILE_STORAGE, "1");
-  assert.equal(spawn.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+  // agy only disables self-updates when this is the literal string "true".
+  assert.equal(spawn.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
   assert.equal(spawn.env.ELECTRON_RUN_AS_NODE, "1");
   assert.equal(spawn.env.BROWSER, profiles[0].browserCommand);
   assert.equal(spawn.env.SSL_CERT_FILE, profiles[0].caBundlePath);
@@ -156,10 +150,15 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   assert.equal(records[0].env.TMPDIR, profiles[0].tempDirectory);
   for (const key of Object.keys(ambientCredentials)) assert.equal(records[0].env[key], undefined, key);
   const requests = records.flatMap((record) => record.request ? [record.request] : []);
-  assert.equal(requests[0].params.clientInfo.name, "t3-code");
+  const initialize = requests.find((request) => request.method === "initialize");
+  assert(initialize, "ACP initialize request must be captured");
+  assert.equal(initialize.params.clientInfo.name, "t3-code");
+  assert.equal(initialize.params.clientInfo.title, "T3 Code");
+  assert.equal(typeof initialize.params.clientInfo.version, "string");
+  assert(initialize.params.clientInfo.version.length > 0);
   assert(requests.some((request) => request.method === "authenticate"));
   assert(!requests.some((request) => request.method === "session/new"));
-  console.log("Antigravity passed: tar/gzip extraction, private profiles, browser hook, modern CLI launch, honest identity, and required sign-in.");
+  console.log("Antigravity passed: tar/gzip extraction, private profiles, browser hook, modern CLI launch, captured client identity, and required sign-in.");
 } finally {
   clearTimeout(watchdog);
 }
