@@ -173,6 +173,7 @@ try {
   results.passed = true;
 } catch (error) {
   results.error = error.stack;
+  if (error?.output) results.browserOutput = String(error.output).slice(-4000);
   process.exitCode = 1;
 } finally {
   await contexts?.close();
