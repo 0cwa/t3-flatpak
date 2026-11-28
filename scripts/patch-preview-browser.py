@@ -516,6 +516,14 @@ def resolve_modules(modules):
         re.compile(r"\bexport \{ (?:runServer|runServer\$\d+ as runServer) \};"),
         "const loadPlaywright =", ACTIVE_PREVIEW_SPAWN_PATTERN,
     ), "preview server")
+    server_source = modules[server]
+    if syntax_matches(server_source, PATCHED_PREVIEW_SPAWN_PATTERN):
+        # Installed archives may already be patched. Treat that as one
+        # complete contract: a rewritten spawn with missing isolation or
+        # transfer rewrites must not pass the installed resolver.
+        for _, replacement in REPLACEMENTS:
+            if server_source.count(replacement) != 1:
+                raise ValueError("Installed preview patch is incomplete")
     # A second runtime is also reachable through local CLI commands. Only the
     # runtime actually imported by the selected server can carry these patches.
     server_paths = active_module_paths(modules, server, _dependencies=dependencies)

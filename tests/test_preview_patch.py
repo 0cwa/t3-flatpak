@@ -249,6 +249,26 @@ export function documentation() { return "from ./description.mjs"; }
                 with self.assertRaises(ValueError):
                     PATCH.patch_server(source + before)
 
+    def test_installed_resolver_rejects_partial_already_patched_server(self):
+        modules, server, _ = integration_modules()
+        modules[server] = PATCH.patch_server(modules[server])
+        # Model an archive whose spawn rewrite survived but one required
+        # isolation/transfer rewrite is missing.
+        modules[server] = modules[server].replace(PATCH.REPLACEMENTS[0][1], PATCH.REPLACEMENTS[0][0])
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            with self.assertRaisesRegex(ValueError, "Installed preview patch is incomplete"):
+                PATCH.resolve_archive(archive)
+
+    def test_unpatched_server_still_resolves_for_build_patch(self):
+        modules, server, runtime = integration_modules()
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            self.assertEqual(PATCH.resolve_archive(archive)["server"], server)
+            self.assertTrue(PATCH.patch_server(modules[server]).startswith("import "))
+
     def test_missing_sdk_reason_is_replaced_once_with_packaged_commands(self):
         source = "\n".join(
             [PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE,
