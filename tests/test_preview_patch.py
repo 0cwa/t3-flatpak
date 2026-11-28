@@ -79,6 +79,30 @@ class PreviewPatchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site"):
                     PATCH.patch_android_device_operations(source + site)
 
+    def test_android_node_arguments_preserve_platform_preloads_and_shutdown_timeout(self):
+        source = "\n".join((
+            PATCH.ANDROID_NODE_ARGS_BEFORE,
+            "const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);",
+            'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
+            json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE_013),
+            "const SCREENSHOT_TIMEOUT = seconds(20);",
+        ))
+        result = PATCH.patch_android_device_operations(source)
+        self.assertIn(PATCH.ANDROID_NODE_ARGS_AFTER, result)
+        self.assertIn('platform === "linux" ? ["--import", "/app/lib/t3-android/device-hub.mjs", entryPath]', result)
+        self.assertIn('platform === "win32" ? [\n\t"--import",\n\t`data:text/javascript,${encodeURIComponent(WINDOWS_EMULATOR_PRELOAD)}`,\n\tentryPath', result)
+        self.assertIn(': [entryPath];', result)
+        self.assertIn("const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);", result)
+        self.assertEqual(result.count("ANDROID_SHUTDOWN_TIMEOUT).pipe"), 1)
+
+        for invalid in (source.replace(PATCH.ANDROID_NODE_ARGS_BEFORE, "changed helper"),
+                        source + PATCH.ANDROID_NODE_ARGS_BEFORE,
+                        source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);", ""),
+                        source.replace("ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))", "")):
+            with self.subTest(invalid=invalid[-80:]):
+                with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site / missing-SDK reason"):
+                    PATCH.patch_android_device_operations(invalid)
+
     def test_pr_watch_goal_delivery_preserves_routing_guards(self):
         source = PATCH.PR_WATCH_GOAL_BEFORE + "\n" + PATCH.PR_WATCH_GOAL_GATE_BEFORE
         result = PATCH.patch_pr_watch_delivery(source)
