@@ -132,6 +132,7 @@ jobs:
         run: bash tests/check-publication.sh source
 
       - name: Build candidate bundle
+        id: build-candidate
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: t3code-candidate.flatpak
@@ -144,6 +145,26 @@ jobs:
           restore-cache: false
           upload-artifact: false
           verbose: true
+
+      - name: Summarize candidate build result
+        if: always()
+        env:
+          VERSION: ${{ needs.update.outputs.version }}
+          BUILD_OUTCOME: ${{ steps.build-candidate.outcome }}
+        run: |
+          set -euo pipefail
+          source_url="$(sed -n '/url: https:\/\/github\.com\/pingdotgg\/t3code\/releases\/download\//p' com.t3tools.t3code.yml | head -n 1 | sed 's/^[[:space:]]*url: //')"
+          {
+            echo "## T3 Code AppImage candidate ${VERSION}"
+            echo
+            echo "- Pinned AppImage: ${source_url}"
+            echo "- Bundle build outcome: ${BUILD_OUTCOME}"
+            if [ "$BUILD_OUTCOME" = failure ]; then
+              echo '- The pinned upstream AppImage could not be integrated into the candidate bundle. Review the Build candidate bundle log for the first Flatpak Builder or AppImage integration error; upstream packaging changes may require updating the manifest integration.'
+            elif [ "$BUILD_OUTCOME" = skipped ]; then
+              echo '- Validation stopped before the candidate bundle build. Review the preceding failed step.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check installed candidate
         env:
