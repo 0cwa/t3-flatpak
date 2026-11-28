@@ -96,7 +96,8 @@ try {
   assert.equal(spawn.env.GEMINI_HOME, profiles[0].geminiHome);
   assert.equal(spawn.env.TMPDIR, profiles[0].tempDirectory);
   assert.equal(spawn.env.AGY_ACP_FORCE_FILE_STORAGE, "1");
-  assert.equal(spawn.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+  // agy only disables self-updates when this is the literal string "true".
+  assert.equal(spawn.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
   assert.equal(spawn.env.ELECTRON_RUN_AS_NODE, "1");
   assert.equal(spawn.env.BROWSER, profiles[0].browserCommand);
   assert.equal(spawn.env.SSL_CERT_FILE, profiles[0].caBundlePath);
