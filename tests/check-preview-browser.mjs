@@ -152,7 +152,15 @@ try {
 
   const html = `<!doctype html><body><div style="height:180px">HTML preview works</div><script src="file://${markerPaths[0]}"></script><iframe src="file://${markerPaths[0]}"></iframe><img src="${origin}/blocked-image"><script>console.log('rtc='+typeof RTCPeerConnection);fetch('${origin}/blocked-fetch').catch(()=>{});try{new WebSocket('ws://127.0.0.1:${server.address().port}/blocked-ws')}catch{}</script>`;
   const input = { executable, noSandbox: true, html, width: 700, appearance: "dark", urlFragment: "" };
-  const capture = await runPromise(provide(captureHtmlScreenshot(input), previewTestNodeServices));
+  const previousDiagnostics = process.env.T3_PREVIEW_CDP_DIAGNOSTICS;
+  process.env.T3_PREVIEW_CDP_DIAGNOSTICS = "synthetic-html";
+  let capture;
+  try {
+    capture = await runPromise(provide(captureHtmlScreenshot(input), previewTestNodeServices));
+  } finally {
+    if (previousDiagnostics === undefined) delete process.env.T3_PREVIEW_CDP_DIAGNOSTICS;
+    else process.env.T3_PREVIEW_CDP_DIAGNOSTICS = previousDiagnostics;
+  }
   assert.equal(Buffer.from(capture.png, "base64").subarray(1, 4).toString(), "PNG");
   assert(capture.consoleMessages.some((entry) => entry.text === "rtc=undefined"));
   assert(!capture.consoleMessages.some((entry) => entry.text.includes("DISPOSABLE_SECRET_EXECUTED")));

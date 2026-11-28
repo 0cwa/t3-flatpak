@@ -18,7 +18,7 @@ cp -a --reflink=auto "$app_location/files" "$test_root/app"
 if [[ ${T3_PREVIEW_APPLY_PATCH:-0} == 1 ]]; then
     python3 "$tests_dir/../scripts/patch-preview-browser.py" "$test_root/app/bin/t3code/resources/app.asar"
     install -d "$test_root/app/lib/t3-preview"
-    install -m644 "$tests_dir"/../preview/{adapter,paths,supervisor}.mjs "$test_root/app/lib/t3-preview/"
+    install -m644 "$tests_dir"/../preview/{adapter,paths,supervisor,cdp-trace}.mjs "$test_root/app/lib/t3-preview/"
     install -m755 "$tests_dir/../preview/launch.mjs" "$test_root/app/lib/t3-preview/"
 fi
 python3 - "$test_root/app/bin/t3code/resources/app.asar" "$tests_dir" <<'PY'

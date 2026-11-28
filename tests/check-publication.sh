@@ -14,7 +14,7 @@ case ${1:-} in
         export PATH="$check_environment/bin:$PATH"
         python3 -m pip install --disable-pip-version-check -r scripts/requirements-security.txt
         python3 -m unittest discover -s tests -p 'test_*.py'
-        node --test tests/test-preview-files.mjs
+        node --test tests/test-preview-files.mjs tests/test-preview-cdp-trace.mjs
         python3 scripts/check-flatpak-security.py
         python3 scripts/check-pages-artifact-contract.py
         for script in startt3code t3code-android-setup t3code-android-diagnostics tests/*.sh; do
