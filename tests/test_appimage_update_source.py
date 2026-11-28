@@ -68,7 +68,7 @@ global.fetch = async (url) => {
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         return result, calls
 
-    def test_unchanged_verified_release_only_fetches_metadata(self):
+    def test_valid_github_digest_pins_candidate_without_downloading(self):
         source = self.source()
         self.manifest.write_text(source)
         before = self.manifest.stat().st_mtime_ns
@@ -79,11 +79,11 @@ global.fetch = async (url) => {
         self.assertEqual(self.manifest.stat().st_mtime_ns, before)
         self.assertEqual(self.output.read_text(), "version=v0.1.11\n")
 
-    def test_new_release_with_same_bytes_still_downloads_and_verifies(self):
+    def test_new_release_with_digest_pins_without_downloading(self):
         self.manifest.write_text(self.source())
         result, calls = self.run_updater(version="v0.1.12")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls, [API])
         self.assertEqual(self.manifest.read_text(), self.source("v0.1.12"))
 
     def test_release_without_published_digest_still_downloads(self):

@@ -180,12 +180,12 @@ class AppImageSourceTests(unittest.TestCase):
                 self.assertEqual(self.manifest.read_text(), source)
         self.run_updater([self.asset(name)], succeeds=False, tag="latest")
 
-    def test_updater_rejects_checksum_mismatch_before_repinning(self):
+    def test_updater_uses_published_asset_digest_for_candidate_pin(self):
         source = self.source("T3-Code-x86_64.AppImage")
         self.manifest.write_text(source)
         self.run_updater([self.asset("T3-Code-x86_64.AppImage", digest="sha256:" + "0" * 64)],
-                         succeeds=False)
-        self.assertEqual(self.manifest.read_text(), source)
+                         succeeds=True)
+        self.assertEqual(self.manifest.read_text(), self.source("T3-Code-x86_64.AppImage", self.tag, "0" * 64))
 
     def run_release_verifier(self, source, succeeds=True):
         runtime_sources = "".join(
@@ -591,8 +591,13 @@ class PublicationWorkflowContractTests(unittest.TestCase):
         self.assertEqual(installed["run"], "bash tests/check-publication.sh installed t3code-candidate.flatpak")
         self.assertEqual(installed["env"]["T3_DISPOSABLE_ACCOUNT"], "1")
         self.assertNotIn("if", installed)
-        self.assertEqual(checks["Build candidate bundle"]["with"]["bundle"], "t3code-candidate.flatpak")
-        self.assertFalse(checks["Build candidate bundle"]["with"]["upload-artifact"])
+        self.assertEqual(checks["build-candidate"]["with"]["bundle"], "t3code-candidate.flatpak")
+        self.assertFalse(checks["build-candidate"]["with"]["upload-artifact"])
+        summary = checks["Summarize candidate build result"]
+        self.assertEqual(summary["if"], "always()")
+        self.assertIn("steps.build-candidate.outcome", summary["env"]["BUILD_OUTCOME"])
+        self.assertIn("Pinned AppImage", summary["run"])
+        self.assertIn("upstream packaging changes", summary["run"])
 
     def test_release_tests_the_uploaded_bundle_before_write_privileges(self):
         release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())

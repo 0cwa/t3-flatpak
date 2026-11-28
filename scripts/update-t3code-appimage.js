@@ -103,18 +103,17 @@ async function main() {
 
   const manifest = fs.readFileSync(manifestPath, "utf8");
   const current = appImageSource(manifest);
-  // Hourly checks need only the release metadata when the already-verified
-  // source is unchanged. New or republished assets are still downloaded and
-  // hashed locally; a release without a published digest also takes that path.
+  // GitHub's asset digest pins the candidate. Flatpak Builder verifies the
+  // bytes when it builds; the updater does not download the AppImage itself.
   if (githubDigestSha256 && current.url === asset.browser_download_url && current.sha256 === githubDigestSha256) {
     console.log(`T3 Code ${tagName} is current; its release URL and checksum are unchanged`);
+  } else if (githubDigestSha256) {
+    fs.writeFileSync(manifestPath, replaceSource(manifest, tagName, asset.name, githubDigestSha256));
+    console.log(`Updated ${manifestPath} to T3 Code ${tagName}`);
   } else {
     const sha256 = await fetchSha256(asset.browser_download_url, headers);
-    if (githubDigestSha256 && githubDigestSha256 !== sha256) {
-      fail(`Downloaded ${asset.name} sha256 ${sha256} did not match GitHub asset digest ${githubDigestSha256}`);
-    }
     fs.writeFileSync(manifestPath, replaceSource(manifest, tagName, asset.name, sha256));
-    console.log(`Updated ${manifestPath} to T3 Code ${tagName}`);
+    console.log(`Updated ${manifestPath} to T3 Code ${tagName} after local checksum verification`);
   }
 
   if (process.env.GITHUB_OUTPUT) {
