@@ -41,9 +41,18 @@ def load_archive_files(archive):
 
 
 def find_probe_markers(archive):
+    archive = Path(archive)
+    sources = load_archive_files(archive)
+    unpacked = archive.with_name(archive.name + ".unpacked")
+    if unpacked.is_dir():
+        for path in unpacked.rglob("*"):
+            if path.is_file():
+                sources[str(path.relative_to(unpacked))] = path.read_bytes().decode(
+                    "utf-8", errors="ignore"
+                )
     return [
         (path, marker)
-        for path, source in load_archive_files(archive).items()
+        for path, source in sources.items()
         for marker in MARKERS
         if marker in source
     ]

@@ -55,6 +55,22 @@ class QuotaArchiveCheckTests(unittest.TestCase):
             })
             self.assertEqual(CHECK.find_probe_markers(archive), [])
 
+    def test_finds_probe_in_shipped_asar_unpacked_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, {
+                "apps/server/dist/app.mjs": "export const app = true;",
+            })
+            unpacked = Path(str(archive) + ".unpacked") / "node_modules/provider"
+            unpacked.mkdir(parents=True)
+            (unpacked / "quota.js").write_text(
+                "retrieveUserQuotaSummary()", encoding="utf-8"
+            )
+            self.assertEqual(
+                CHECK.find_probe_markers(archive),
+                [("node_modules/provider/quota.js", "retrieveUserQuotaSummary")],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
