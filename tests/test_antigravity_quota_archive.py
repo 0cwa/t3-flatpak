@@ -39,12 +39,33 @@ class QuotaArchiveCheckTests(unittest.TestCase):
             archive = Path(directory) / "app.asar"
             write_archive(archive, {
                 "apps/server/dist/app.mjs": "export const app = true;",
-                "resources/provider.js": "fetch('https://cloudcode-pa.googleapis.com');",
+                "resources/provider.js": "retrieveUserQuotaSummary()",
             })
             self.assertEqual(
                 CHECK.find_probe_markers(archive),
-                [("resources/provider.js", "cloudcode-pa.googleapis.com")],
+                [("resources/provider.js", "retrieveUserQuotaSummary")],
             )
+
+    def test_allows_passive_validation_error_domain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, {
+                "apps/server/dist/server.mjs": (
+                    'domain: "cloudcode-pa.googleapis.com", '
+                    'reason: "VALIDATION_REQUIRED"'
+                ),
+            })
+            self.assertEqual(CHECK.find_probe_markers(archive), [])
+
+    def test_finds_each_retired_quota_operation(self):
+        for operation in CHECK.MARKERS:
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as directory:
+                archive = Path(directory) / "app.asar"
+                write_archive(archive, {"apps/server/dist/app.mjs": operation})
+                self.assertEqual(
+                    CHECK.find_probe_markers(archive),
+                    [("apps/server/dist/app.mjs", operation)],
+                )
 
     def test_accepts_probe_free_archive(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject the removed direct Antigravity quota API from a bundled app archive."""
+"""Reject the removed direct Antigravity quota operations from the app archive."""
 
 import argparse
 import json
@@ -8,7 +8,6 @@ import struct
 
 
 MARKERS = (
-    "cloudcode-pa.googleapis.com",
     "retrieveUserQuotaSummary",
     "fetchAvailableModels",
 )
@@ -66,9 +65,9 @@ def main():
     findings = find_probe_markers(args.archive)
     if findings:
         for path, marker in findings:
-            print(f"Forbidden direct Antigravity quota probe marker {marker!r} in {path}")
+            print(f"Forbidden direct Antigravity quota operation {marker!r} in {path}")
         raise SystemExit(1)
-    print("PASS: bundled app has no direct Google Antigravity quota probe markers")
+    print("PASS: bundled app has no direct Google Antigravity quota operations")
 
 
 if __name__ == "__main__":
