@@ -71,6 +71,21 @@ class InstallProviderTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.marker.exists())
 
+    def test_separate_links_to_legacy_release_refuse(self):
+        legacy = self.data / "providers" / "codex" / "old" / "bin" / "codex"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text("legacy codex\n")
+        legacy.chmod(0o755)
+        private = self.add_private_codex(legacy)
+        npm_codex = self.data / "npm-global" / "bin" / "codex"
+        npm_codex.parent.mkdir(parents=True)
+        npm_codex.symlink_to(legacy)
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(private.readlink(), legacy)
+        self.assertEqual(npm_codex.readlink(), legacy)
+
     def test_other_provider_is_unchanged(self):
         self.add_private_codex()
         result = self.run_installer("claude")

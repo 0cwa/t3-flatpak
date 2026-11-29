@@ -34,9 +34,15 @@ if [[ "$1" == codex ]]; then
   private_codex="$HOME/.local/bin/codex"
   npm_codex="$NPM_CONFIG_PREFIX/bin/codex"
   if [[ -x "$private_codex" ]]; then
-    private_target="$(readlink -f -- "$private_codex" 2>/dev/null || printf '%s' "$private_codex")"
-    npm_target="$(readlink -f -- "$npm_codex" 2>/dev/null || printf '%s' "$npm_codex")"
-    if [[ "$private_target" != "$npm_target" ]]; then
+    # Compare the link destination, not its final executable: two independent
+    # links to a legacy release diverge when npm replaces only its own link.
+    private_link="$(readlink -- "$private_codex" 2>/dev/null || true)"
+    if [[ "$private_link" != /* ]]; then
+      private_link="$(dirname -- "$private_codex")/$private_link"
+    fi
+    private_destination="$(realpath -ms -- "$private_link")"
+    npm_destination="$(realpath -ms -- "$npm_codex")"
+    if [[ ! -L "$private_codex" || "$private_destination" != "$npm_destination" ]]; then
       printf 'Codex updates would install to %s, but T3 Code selects %s first.\n' "$npm_codex" "$private_codex" >&2
       printf 'This existing/custom provider does not receive T3 Code managed updates. In Settings > Providers, deliberately switch Codex to managed mode to use T3 Code updates, preserving your configuration and home directory.\n' >&2
       exit 1
