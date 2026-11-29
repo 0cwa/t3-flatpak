@@ -233,6 +233,12 @@ flatpak run --command=t3code-install-provider com.t3tools.t3code opencode
 The helper only accepts `codex`, `claude`, or `opencode`, and installs the
 mapped npm package into the same app-owned npm prefix used by the launcher.
 Grok and Cursor agent installs are intentionally not supported by this helper.
+For Codex, the helper stops if an app-private `~/.local/bin/codex` would take
+precedence over that npm install. T3 Code does not update existing/custom
+provider binaries through its managed updater. To receive Codex updates from
+T3 Code, deliberately select its managed installation in **Settings >
+Providers** and preserve the configuration and home directory you need when
+changing the provider instance.
 
 Claude Code can also be installed with Anthropic's native installer, which
 T3 Code suggests during setup. Run it in a T3 Code terminal:

@@ -30,6 +30,20 @@ export NPM_CONFIG_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/npm-global"
 export NPM_CONFIG_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/npm"
 export PATH="$NPM_CONFIG_PREFIX/bin:/app/bin:$PATH"
 
+if [[ "$1" == codex ]]; then
+  private_codex="$HOME/.local/bin/codex"
+  npm_codex="$NPM_CONFIG_PREFIX/bin/codex"
+  if [[ -x "$private_codex" ]]; then
+    private_target="$(readlink -f -- "$private_codex" 2>/dev/null || printf '%s' "$private_codex")"
+    npm_target="$(readlink -f -- "$npm_codex" 2>/dev/null || printf '%s' "$npm_codex")"
+    if [[ "$private_target" != "$npm_target" ]]; then
+      printf 'Codex updates would install to %s, but T3 Code selects %s first.\n' "$npm_codex" "$private_codex" >&2
+      printf 'This existing/custom provider does not receive T3 Code managed updates. In Settings > Providers, deliberately switch Codex to managed mode to use T3 Code updates, preserving your configuration and home directory.\n' >&2
+      exit 1
+    fi
+  fi
+fi
+
 mkdir -p "$NPM_CONFIG_PREFIX" "$NPM_CONFIG_CACHE"
 
 exec npm install -g "${package}@latest"
