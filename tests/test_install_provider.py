@@ -17,8 +17,10 @@ class InstallProviderTest(unittest.TestCase):
         self.home = self.root / "home"
         self.data = self.home / ".local" / "share"
         self.home.mkdir()
-        self.fake_bin = self.root / "bin"
-        self.fake_bin.mkdir()
+        # The helper prepends this prefix and /app/bin to PATH. Put the fake
+        # in the prefix so a bundled /app/bin/npm can never run in this test.
+        self.fake_bin = self.data / "npm-global" / "bin"
+        self.fake_bin.mkdir(parents=True)
         self.marker = self.root / "npm-called"
         npm = self.fake_bin / "npm"
         npm.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" > '{self.marker}'\n")
@@ -28,7 +30,7 @@ class InstallProviderTest(unittest.TestCase):
             "HOME": str(self.home),
             "XDG_DATA_HOME": str(self.data),
             "XDG_CACHE_HOME": str(self.root / "cache"),
-            "PATH": f"{self.fake_bin}:{os.environ.get('PATH', '')}",
+            "PATH": os.environ.get("PATH", ""),
         }
 
     def run_installer(self, provider="codex"):
@@ -63,7 +65,7 @@ class InstallProviderTest(unittest.TestCase):
 
     def test_private_link_to_same_npm_install_runs(self):
         npm_codex = self.data / "npm-global" / "bin" / "codex"
-        npm_codex.parent.mkdir(parents=True)
+        npm_codex.parent.mkdir(parents=True, exist_ok=True)
         npm_codex.write_text("npm codex\n")
         npm_codex.chmod(0o755)
         self.add_private_codex(npm_codex)
@@ -78,7 +80,7 @@ class InstallProviderTest(unittest.TestCase):
         legacy.chmod(0o755)
         private = self.add_private_codex(legacy)
         npm_codex = self.data / "npm-global" / "bin" / "codex"
-        npm_codex.parent.mkdir(parents=True)
+        npm_codex.parent.mkdir(parents=True, exist_ok=True)
         npm_codex.symlink_to(legacy)
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
