@@ -235,6 +235,31 @@ The helper accepts `codex`, `claude`, `opencode`, or `pi`, and installs the
 mapped npm package into the same app-owned npm prefix used by the launcher. The
 Pi package is installed with npm lifecycle scripts disabled.
 Grok and Cursor agent installs are intentionally not supported by this helper.
+
+To use Gemini models with Pi, create a Gemini API key in
+[Google AI Studio](https://aistudio.google.com/), then open a terminal in T3
+Code and run:
+
+```bash
+pi auth login google --api-key
+```
+
+Enter the key at Pi's prompt. In **Settings > Providers**, enable Pi and refresh
+its status, then select Pi and a Google Gemini model in a T3 Code thread. Pi
+stores the key in its sandbox-local `~/.pi/agent/auth.json`, which
+persists across restarts. Keep that file private. To remove the stored Pi
+credential, run `pi auth logout google`; revoke the key in Google AI Studio if
+you also want to disable it at Google. If a custom Pi provider instance uses a
+different home or `PI_CODING_AGENT_DIR`, sign in using that same configuration.
+
+Gemini API usage is billed separately from the Antigravity subscription quota.
+Google AI Pro includes monthly Google Cloud developer credits that can be used
+for eligible Gemini API usage after you claim them through the
+[Google Developer Program](https://developers.google.com/profile/help/benefits)
+and link an eligible billing account. Some billing plans require a prepaid
+balance, and usage beyond available credits can incur charges. Check model
+availability and billing in your Google account.
+
 For Codex, the helper stops if an app-private `~/.local/bin/codex` would take
 precedence over that npm install. T3 Code does not update existing/custom
 provider binaries through its managed updater. To receive Codex updates from
