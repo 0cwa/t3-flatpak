@@ -12,6 +12,9 @@ if (process.argv[3] === 'override') {
 }
 assert.equal(process.env.SERVE_EMU_FFMPEG, undefined);
 assert.equal(encoder.resolveFfmpeg(), 'ffmpeg');
+const lookup = spawnSync('sh', ['-c', 'command -v ffmpeg'], { encoding: 'utf8' });
+assert.equal(lookup.status, 0, lookup.stderr);
+assert.equal(lookup.stdout.trim(), '/app/bin/ffmpeg', 'default must resolve to the packaged encoder');
 await encoder.createFfmpegAvailabilityProbe()();
 const args = encoder.ffmpegEncoderArgs({ width: 16, height: 16, fps: 30, bitRate: 100000, keyFrameInterval: 1 });
 const result = spawnSync(encoder.resolveFfmpeg(), args, { input: Buffer.alloc(16 * 16 * 3), maxBuffer: 1024 * 1024 });
