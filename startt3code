@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
-export TMPDIR="$XDG_RUNTIME_DIR/app/${FLATPAK_ID:-com.t3tools.t3code}"
+# Flatpak can expose the app runtime directory through a symlink. Codex's
+# --output-last-message rejects symlinked parent directories.
+export TMPDIR="$(realpath -m -- "$XDG_RUNTIME_DIR/app/${FLATPAK_ID:-com.t3tools.t3code}")"
 # Android is opt-in. Prefer an explicit SDK, including a deliberately mounted
 # read-only host SDK, and otherwise use the app-private setup helper's SDK.
 android_data="${XDG_DATA_HOME:-$HOME/.local/share}/t3code/android"
