@@ -54,3 +54,38 @@ jobs:
             t3code.flatpak.sha256
           if-no-files-found: error
           compression-level: 0
+
+  desktop-smoke:
+    name: Installed desktop upgrade smoke
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v5
+        with:
+          name: t3code-flatpak
+      - name: Install desktop prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak xvfb xdotool imagemagick dbus-x11
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08
+      - name: Download pinned prior release
+        run: |
+          curl -fL --retry 3 -o prior.flatpak https://github.com/0cwa/t3-flatpak/releases/download/t3code-v0.1.11/t3code-x86_64.flatpak
+          echo 'dd1af0f0acfafc9803e499684e84ae2128b815726f729c2d0d29e6ad5d617f1e  prior.flatpak' | sha256sum -c
+      - name: Exercise installed application
+        env:
+          T3_DISPOSABLE_ACCOUNT: '1'
+        run: bash tests/run-desktop-smoke.sh prior.flatpak t3code.flatpak
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: desktop-smoke-failure
+          path: desktop-smoke-evidence/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -192,3 +192,15 @@ CI tests the newly built installation without these options. The instrumentation
 discovers the active modules and generated identifiers from the actual archive;
 it rejects missing or ambiguous contracts rather than requiring a specific
 T3 version or chunk filename.
+
+## Desktop launch and upgrade
+
+The separate desktop smoke job starts the installed entrypoint in a disposable
+account and virtual X11 session without provider credentials. It executes a
+command in the embedded terminal, changes a setting, closes and restarts the
+app, then upgrades from the pinned v0.1.11 package and checks that setting in
+the UI. Run `T3_DISPOSABLE_ACCOUNT=1 bash tests/run-desktop-smoke.sh PRIOR.flatpak CANDIDATE.flatpak`
+with Node 24, Flatpak, Xvfb, xdotool, ImageMagick and a session bus available.
+The account must have no existing T3 app data. Failure logs and a screenshot
+are retained in `desktop-smoke-evidence`; the session has a five-minute timeout.
+Real provider sign-in and agent sessions remain manual coverage.
