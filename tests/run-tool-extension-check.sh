@@ -122,6 +122,16 @@ android_fixture_owned=1
 run_android_launcher_check prepare
 run_android_launcher_check verify
 
+# The device hub is downloaded on demand by T3, not included in the bundle.
+# Pin the tested release and exercise its real resolver inside the installed app.
+npm install --prefix "$test_root/hub" --ignore-scripts --no-save --no-audit --no-fund expo-device-hub@0.22.1
+hub_encoder="$test_root/hub/node_modules/expo-device-hub/vendor/serve-emu/dist/h264-encoder.js"
+test -f "$hub_encoder"
+flatpak run --user --unset-env=SERVE_EMU_FFMPEG --filesystem="$tests_dir:ro" --filesystem="$test_root:ro" \
+    --env="T3_ENCODER_TEST_MODULE=$tests_dir/check-android-encoder.mjs" \
+    --env="T3_ENCODER_HUB_MODULE=$hub_encoder" --command=bash "$app" \
+    "$tests_dir/check-android-launcher.sh" verify "$android_fixture_id"
+
 # Installing the app alone must neither install nor mount the fixture.
 if flatpak info --user "$extension//$extension_branch" >/dev/null 2>&1; then
     echo 'The test extension was unexpectedly installed with the application.' >&2
