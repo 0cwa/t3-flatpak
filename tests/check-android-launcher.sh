@@ -94,3 +94,17 @@ source /app/bin/startt3code
 assert_launcher_env
 
 printf 'Android launcher %s checks passed.\n' "$mode"
+
+# Run the encoder check from the same PATH and environment as the Electron child.
+if [[ -n "${T3_ENCODER_TEST_MODULE:-}" ]]; then
+    unset SERVE_EMU_FFMPEG
+    zypak-wrapper() {
+        /app/bin/node "$T3_ENCODER_TEST_MODULE" "$T3_ENCODER_HUB_MODULE"
+    }
+    source /app/bin/startt3code
+    export SERVE_EMU_FFMPEG=' /app/bin/ffmpeg '
+    zypak-wrapper() {
+        /app/bin/node "$T3_ENCODER_TEST_MODULE" "$T3_ENCODER_HUB_MODULE" override
+    }
+    source /app/bin/startt3code
+fi

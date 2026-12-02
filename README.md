@@ -129,6 +129,11 @@ installer with `--replace` after the app ID.
 ## Optional Android emulator
 
 Android support is opt-in. The default install downloads no Android SDK or Java.
+The bundle includes FFmpeg with x264 for Android video streaming. This FFmpeg
+binary is GPL-licensed; its and x264's license texts are in
+`/app/share/licenses/t3code`. The exact source revisions and build instructions
+are in `com.t3tools.t3code.yml`. An explicit `SERVE_EMU_FFMPEG` still selects
+the user's chosen executable.
 Run diagnostics to see the SDK, Java, and KVM state available inside the
 Flatpak:
 

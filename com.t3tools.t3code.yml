@@ -53,6 +53,33 @@ finish-args:
   - --persist=.local/bin
 
 modules:
+  # Keep FFmpeg's libraries static and private to the binary so they cannot
+  # replace the runtime libraries used by Electron or its other children.
+  - name: x264
+    buildsystem: simple
+    build-commands:
+      - ./configure --prefix=/app --enable-static --enable-pic --disable-cli
+      - make -j4
+      - make install
+      - install -Dm644 COPYING /app/share/licenses/t3code/x264-COPYING
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/x264.git
+        commit: 5585eafe31c2299163dcb206e05e18be7dd93098
+
+  - name: ffmpeg
+    buildsystem: simple
+    build-commands:
+      - ./configure --prefix=/app --disable-shared --enable-static --enable-gpl --enable-libx264 --disable-doc --disable-ffplay --disable-ffprobe
+      - make -j4
+      - make install
+      - install -Dm644 COPYING.GPLv2 /app/share/licenses/t3code/ffmpeg-COPYING.GPLv2
+    sources:
+      - type: git
+        url: https://github.com/FFmpeg/FFmpeg.git
+        tag: n7.1.1
+        commit: db69d06eeeab4f46da15030a80d539efb4503ca8
+
   - name: nodejs
     buildsystem: simple
     build-commands:
