@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 case "${1:-}" in
-    setup|install-java)
+    -h|--help)
+        exec python3 /app/lib/t3-android/android_setup.py "$@"
+        ;;
+    setup|install-java|diagnostics)
         android_action="$1"
         shift
         ;;

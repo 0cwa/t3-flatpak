@@ -4,6 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { exposedPath } from "./paths.mjs";
 
 function takeOption(args, name, required = true) {
@@ -18,7 +19,14 @@ function exitCode(code, signal) {
   return code ?? 128 + (os.constants.signals[signal] ?? 1);
 }
 
-async function parent(args) {
+export async function parent(
+  args,
+  {
+    spawn: spawnImpl = spawn,
+    exit = (code) => process.exit(code),
+    setExitCode = (code) => { process.exitCode = code; },
+  } = {},
+) {
   const executable = takeOption(args, "--t3-browser-executable");
   const profile = takeOption(args, "--user-data-dir");
   const transfer = takeOption(args, "--t3-transfer-dir", false);
@@ -58,25 +66,38 @@ async function parent(args) {
     "/app/bin/node", "--input-type=module", "--eval", fs.readFileSync(new URL("./supervisor.mjs", import.meta.url), "utf8"),
     "--", visibleExecutable, ...chromeArgs,
   ];
-  const sandbox = spawn("/usr/bin/flatpak-spawn", command, { stdio: [0, 1, 2, 3, 4, "pipe"] });
+  const sandbox = spawnImpl("/usr/bin/flatpak-spawn", command, { stdio: [0, 1, 2, 3, 4, "pipe"] });
   let timer;
+  let cleaned = false;
   const stop = () => {
-    sandbox.stdio[5].destroy();
+    sandbox.stdio[5]?.destroy();
     timer ??= setTimeout(() => sandbox.kill("SIGKILL"), 2000);
   };
-  process.on("SIGTERM", stop).on("SIGINT", stop).on("SIGHUP", stop);
-  sandbox.on("error", (error) => { console.error(`Preview isolation: ${error.message}`); process.exitCode = 1; });
-  sandbox.on("exit", async (code, signal) => {
+  const cleanup = async () => {
     clearTimeout(timer);
-    if (transfer) await fsp.rm(transfer, { recursive: true, force: true });
-    process.exit(exitCode(code, signal));
+    process.off("SIGTERM", stop).off("SIGINT", stop).off("SIGHUP", stop);
+    if (cleaned || !transfer) return;
+    cleaned = true;
+    await fsp.rm(transfer, { recursive: true, force: true }).catch(() => {});
+  };
+  process.on("SIGTERM", stop).on("SIGINT", stop).on("SIGHUP", stop);
+  sandbox.on("error", async (error) => {
+    await cleanup();
+    console.error(`Preview isolation: ${error.message}`);
+    setExitCode(1);
+  });
+  sandbox.on("exit", async (code, signal) => {
+    await cleanup();
+    exit(exitCode(code, signal));
   });
 }
 
-try {
-  const args = process.argv.slice(2);
-  await parent(args);
-} catch (error) {
-  console.error(`Preview isolation: ${error.message}`);
-  process.exitCode = 1;
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
+  try {
+    const args = process.argv.slice(2);
+    await parent(args);
+  } catch (error) {
+    console.error(`Preview isolation: ${error.message}`);
+    process.exitCode = 1;
+  }
 }

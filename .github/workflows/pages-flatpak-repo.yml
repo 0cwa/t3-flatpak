@@ -21,6 +21,7 @@ jobs:
   build:
     name: Build unsigned OSTree repo (${{ matrix.variant.arch }})
     if: ${{ github.ref == 'refs/heads/main' && (vars.PUBLISH_FLATPAK_REPO == 'true' || github.event_name == 'workflow_dispatch') }}
+    timeout-minutes: 60
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
       options: --privileged
@@ -145,6 +146,7 @@ jobs:
     name: Sign and publish x86_64 repository
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
       options: --privileged
@@ -401,6 +403,7 @@ jobs:
     name: Deploy to GitHub Pages
     needs: aggregate
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       pages: write

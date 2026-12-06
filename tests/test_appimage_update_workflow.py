@@ -1,10 +1,12 @@
 """Exercise AppImage repinning, release verification, and publication offline."""
 
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,10 +28,12 @@ def steps(job):
 STEPS = steps(WORKFLOW["jobs"]["publish"])
 PREPARE = steps(WORKFLOW["jobs"]["update"])["prepare"]["run"]
 APPLY_CANDIDATE = steps(WORKFLOW["jobs"]["validate"])["candidate"]["run"]
+PREBUILD_CHECK = steps(WORKFLOW["jobs"]["validate"])["Check candidate AppImage integration"]["run"]
 VERIFY_CANDIDATE = steps(WORKFLOW["jobs"]["validate"])["Verify candidate stayed unchanged"]["run"]
 PUBLISH = STEPS["publish"]["run"]
 DISPATCH_STEP = STEPS["Reconcile downstream workflows for the default token"]
 DISPATCH = DISPATCH_STEP["run"]
+NOTIFY_FAILURE = steps(WORKFLOW["jobs"]["notify-failure"])["Open or reuse failure notification issue"]["run"]
 
 # State persists between invocations, just as already-created Actions runs do.
 GH_STUB = r'''#!/usr/bin/env python3
@@ -63,6 +67,14 @@ elif args[:2] == ["workflow", "run"]:
     sha = os.environ["GH_TEST_RELEASE_SHA"] if workflow == "release.yml" else os.environ["GH_TEST_MAIN_SHA"]
     state["runs"].append({"id": len(state["runs"]) + 1, "workflow": workflow,
                           "head_sha": sha, "head_branch": ref, "event": "workflow_dispatch"})
+    path.write_text(json.dumps(state))
+elif args[:2] == ["issue", "list"]:
+    print(json.dumps(state.get("issues", [])))
+elif args[:2] == ["issue", "create"]:
+    title = args[args.index("--title") + 1]
+    body = args[args.index("--body") + 1]
+    issues = state.setdefault("issues", [])
+    issues.append({"number": len(issues) + 1, "title": title, "body": body})
     path.write_text(json.dumps(state))
 else:
     raise AssertionError(args)
@@ -549,6 +561,120 @@ class AppImageUpdateWorkflowTests(unittest.TestCase):
         self.run_script(DISPATCH)
         self.assertEqual(self.state()["calls"], [])
 
+    def _write_synthetic_asar(self, target, *, break_patch=False):
+        spec = importlib.util.spec_from_file_location("preview_patch", ROOT / "scripts/patch-preview-browser.py")
+        patch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(patch)
+        server_source = "\n".join([
+            'import { evaluatePullRequestWatch } from "./runtime.mjs";',
+            "const runServer = null; export { runServer };",
+            *(before for before, _ in patch.REPLACEMENTS),
+            'spawner.spawn(make$1(input.executable, [\n\t\t"--headless=new",',
+        ])
+        if break_patch:
+            server_source = server_source.replace(patch.REPLACEMENTS[2][0], "changed upstream")
+        runtime_source = "\n".join([
+            "function evaluatePullRequestWatch() {}",
+            "const makeDeviceHubOperations = () => {};",
+            "const noticeKind = command.notification?.source.kind;",
+            "const SCREENSHOT_TIMEOUT = seconds$8(20);",
+            patch.PR_WATCH_GOAL_BEFORE,
+            patch.PR_WATCH_GOAL_GATE_BEFORE,
+            *(before[0] if isinstance(before, tuple) else before for before, _ in patch.PR_WATCH_COMPLETION_REPLACEMENTS),
+            patch.ANDROID_NODE_ARGS_BEFORE,
+            "const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);",
+            'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
+            json.dumps(patch.ANDROID_MISSING_SDK_BEFORE_013),
+        ])
+        modules = {
+            patch.ENTRYPOINT: 'await import("./cli.mjs");',
+            patch.MODULE_ROOT + "cli.mjs": 'export { runServer } from "./server.mjs";',
+            patch.MODULE_ROOT + "server.mjs": server_source,
+            patch.MODULE_ROOT + "runtime.mjs": runtime_source,
+            "apps/desktop/main.cjs": 'app.setDesktopName("com.t3tools.T3Code.desktop");\n',
+        }
+        header = {"files": {}}
+        payload = bytearray()
+        for name, content in modules.items():
+            data = content.encode()
+            files = header["files"]
+            parts = name.split("/")
+            for part in parts[:-1]:
+                files = files.setdefault(part, {"files": {}})["files"]
+            files[parts[-1]] = {"offset": str(len(payload)), "size": len(data)}
+            payload.extend(data)
+        encoded = json.dumps(header).encode()
+        padding = b"\0" * (-(4 + len(encoded)) % 4)
+        size = 4 + len(encoded) + len(padding)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(struct.pack("<4I", 4, size + 4, size, len(encoded)) + encoded + padding + payload)
+
+    def test_prebuild_check_verifies_sha256_before_extracting_and_validating_asar(self):
+        scripts_dir = self.repo / "scripts"
+        scripts_dir.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / "scripts/patch-preview-browser.py", scripts_dir / "patch-preview-browser.py")
+
+        asar_fixture = self.root / "fixture.asar"
+        self._write_synthetic_asar(asar_fixture, break_patch=False)
+        marker = self.root / "appimage-executed"
+        appimage_payload = (
+            f"#!/bin/sh\nset -e\ntouch {str(marker)!r}\n"
+            'mkdir -p squashfs-root/resources\n'
+            f'cp {str(asar_fixture)!r} squashfs-root/resources/app.asar\n'
+        ).encode()
+        digest = hashlib.sha256(appimage_payload).hexdigest()
+        served_appimage = self.root / "served.AppImage"
+        served_appimage.write_bytes(appimage_payload)
+
+        curl_stub = self.bin_dir / "curl"
+        curl_stub.write_text(
+            f"#!{sys.executable}\n"
+            "import shutil, sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('-o') + 1]\n"
+            f"shutil.copyfile({str(served_appimage)!r}, out)\n"
+        )
+        curl_stub.chmod(0o755)
+
+        self.manifest.write_text(
+            "      - type: file\n"
+            "        url: https://github.com/pingdotgg/t3code/releases/download/v0.1.14/T3-Code-x86_64.AppImage\n"
+            "        dest-filename: T3-Code.AppImage\n"
+            f"        sha256: {digest}\n"
+            "        only-arches: [x86_64]\n"
+        )
+        self.run_script(PREBUILD_CHECK, succeeds=True)
+        self.assertTrue(marker.exists())
+        self.assertFalse((self.repo / "squashfs-root").exists())
+
+        # Checksum mismatch must fail BEFORE executing the downloaded AppImage.
+        marker.unlink()
+        served_appimage.write_bytes(b"#!/bin/sh\ntouch " + str(marker).encode() + b"\nexit 0\n")
+        self.run_script(PREBUILD_CHECK, succeeds=False)
+        self.assertFalse(marker.exists())
+
+        # Incompatible ASAR contract must fail fast during pre-build check.
+        self._write_synthetic_asar(asar_fixture, break_patch=True)
+        served_appimage.write_bytes(appimage_payload)
+        result = self.run_script(PREBUILD_CHECK, succeeds=False)
+        self.assertIn("Preview:", result.stderr)
+
+    def test_notify_failure_creates_one_issue_and_deduplicates_open_issues(self):
+        self.env["RUN_URL"] = "https://github.com/example/project/actions/runs/42"
+        self.run_script(NOTIFY_FAILURE)
+        issues = self.state()["issues"]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["title"], "T3 Code v1.2.3 Flatpak validation failed")
+        self.assertIn("v1.2.3", issues[0]["body"])
+        self.assertIn(self.tag, issues[0]["body"])
+        self.assertIn(self.env["RUN_URL"], issues[0]["body"])
+
+        # A subsequent hourly failure for the same version must not open a duplicate issue.
+        self.run_script(NOTIFY_FAILURE)
+        self.assertEqual(len(self.state()["issues"]), 1)
+        create_calls = [call for call in self.state()["calls"] if call[:2] == ["issue", "create"]]
+        self.assertEqual(len(create_calls), 1)
+
 
 class PublicationWorkflowContractTests(unittest.TestCase):
     def assert_gate_order(self, job, names):
@@ -570,6 +696,9 @@ class PublicationWorkflowContractTests(unittest.TestCase):
             self.assertNotIn("secrets.", json.dumps(job))
             checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
             self.assertFalse(checkout["with"]["persist-credentials"])
+        for name, job in WORKFLOW["jobs"].items():
+            self.assertIsInstance(job.get("timeout-minutes"), int, f"{name} must set timeout-minutes")
+            self.assertGreater(job["timeout-minutes"], 0)
         publish = WORKFLOW["jobs"]["publish"]
         self.assertEqual(publish["permissions"], {"contents": "write", "actions": "write"})
         self.assertEqual(publish["needs"], ["update", "validate"])
@@ -578,11 +707,20 @@ class PublicationWorkflowContractTests(unittest.TestCase):
         self.assertEqual(publish["if"],
                          "${{ always() && !cancelled() && github.ref == 'refs/heads/main' && needs.update.result == 'success' && (needs.update.outputs.needs_validation == 'false' || needs.validate.result == 'success') }}")
         self.assertEqual(WORKFLOW["jobs"]["validate"]["if"], "needs.update.outputs.needs_validation == 'true'")
+        notify = WORKFLOW["jobs"]["notify-failure"]
+        self.assertEqual(notify["permissions"], {"issues": "write"})
+        self.assertEqual(notify["needs"], ["update", "validate"])
+        self.assertNotIn("secrets.", json.dumps(notify))
+        self.assertEqual(
+            notify["if"],
+            "${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.update.outputs.needs_validation == 'true' && needs.validate.result == 'failure' }}",
+        )
 
     def test_candidate_runs_source_build_and_all_installed_checks_before_receipt(self):
         validate = WORKFLOW["jobs"]["validate"]
         self.assert_gate_order(validate, [
-            "Apply exact candidate inputs", "Check candidate source", "Build candidate bundle",
+            "Apply exact candidate inputs", "Check candidate source",
+            "Check candidate AppImage integration", "Build candidate bundle",
             "Check installed candidate", "Verify candidate stayed unchanged",
         ])
         checks = steps(validate)

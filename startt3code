@@ -2,7 +2,14 @@
 
 # Flatpak can expose the app runtime directory through a symlink. Codex's
 # --output-last-message rejects symlinked parent directories.
-export TMPDIR="$(realpath -m -- "$XDG_RUNTIME_DIR/app/${FLATPAK_ID:-com.t3tools.t3code}")"
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+runtime_app_dir="$(realpath -m -- "$runtime_dir/app/${FLATPAK_ID:-com.t3tools.t3code}" 2>/dev/null || true)"
+if [[ -n "$runtime_app_dir" && -d "$runtime_app_dir" && -w "$runtime_app_dir" && -x "$runtime_app_dir" ]]; then
+    export TMPDIR="$runtime_app_dir"
+else
+    export TMPDIR="/tmp"
+fi
+unset runtime_dir runtime_app_dir
 # Android is opt-in. Prefer an explicit SDK, including a deliberately mounted
 # read-only host SDK, and otherwise use the app-private setup helper's SDK.
 android_data="${XDG_DATA_HOME:-$HOME/.local/share}/t3code/android"
@@ -18,8 +25,11 @@ elif [[ -d "$private_android_sdk" ]]; then
 fi
 if [[ -n "${ANDROID_HOME:-}" ]]; then
     # The device hub adds its own `-gpu auto` before these extra arguments.
-    # Put swangle first so any explicit user GPU option later in the value wins.
-    export EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS="-gpu swangle${EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS:+ $EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS}"
+    # Put swangle first so any explicit user GPU option later in the value wins,
+    # without duplicating `-gpu swangle` if the launcher is sourced again.
+    if [[ ! "${EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS:-}" =~ (^|[[:space:]])-gpu[[:space:]]+swangle([[:space:]]|$) ]]; then
+        export EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS="-gpu swangle${EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS:+ $EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS}"
+    fi
     export ANDROID_USER_HOME="${ANDROID_USER_HOME:-$android_data/user}"
     export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$ANDROID_USER_HOME/avd}"
     mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
@@ -76,7 +86,7 @@ mkdir -p "$(dirname -- "$HISTFILE")"
 
 declare -a FLAGS=()
 
-if [[ -n "$WAYLAND_DISPLAY" ]]; then
+if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
     if [[ -c /dev/nvidia0 ]]; then
         echo "Using NVIDIA on Wayland, disabling gpu sandbox"
         FLAGS+=(--disable-gpu-sandbox)

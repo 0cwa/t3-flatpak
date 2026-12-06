@@ -13,15 +13,23 @@ fi
 case "$1" in
   codex)
     package='@openai/codex'
+    binary='codex'
+    label='Codex'
     ;;
   claude)
     package='@anthropic-ai/claude-code'
+    binary='claude'
+    label='Claude'
     ;;
   opencode)
     package='opencode-ai'
+    binary='opencode'
+    label='OpenCode'
     ;;
   pi)
     package='@earendil-works/pi-coding-agent'
+    binary='pi'
+    label='Pi'
     ;;
   *)
     usage
@@ -33,23 +41,21 @@ export NPM_CONFIG_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/npm-global"
 export NPM_CONFIG_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/npm"
 export PATH="$NPM_CONFIG_PREFIX/bin:/app/bin:$PATH"
 
-if [[ "$1" == codex ]]; then
-  private_codex="$HOME/.local/bin/codex"
-  npm_codex="$NPM_CONFIG_PREFIX/bin/codex"
-  if [[ -x "$private_codex" ]]; then
-    # Compare the link destination, not its final executable: two independent
-    # links to a legacy release diverge when npm replaces only its own link.
-    private_link="$(readlink -- "$private_codex" 2>/dev/null || true)"
-    if [[ "$private_link" != /* ]]; then
-      private_link="$(dirname -- "$private_codex")/$private_link"
-    fi
-    private_destination="$(realpath -ms -- "$private_link")"
-    npm_destination="$(realpath -ms -- "$npm_codex")"
-    if [[ ! -L "$private_codex" || "$private_destination" != "$npm_destination" ]]; then
-      printf 'Codex updates would install to %s, but T3 Code selects %s first.\n' "$npm_codex" "$private_codex" >&2
-      printf 'This existing/custom provider does not receive T3 Code managed updates. In Settings > Providers, deliberately switch Codex to managed mode to use T3 Code updates, preserving your configuration and home directory.\n' >&2
-      exit 1
-    fi
+private_bin="$HOME/.local/bin/$binary"
+npm_bin="$NPM_CONFIG_PREFIX/bin/$binary"
+if [[ -x "$private_bin" ]]; then
+  # Compare the link destination, not its final executable: two independent
+  # links to a legacy release diverge when npm replaces only its own link.
+  private_link="$(readlink -- "$private_bin" 2>/dev/null || true)"
+  if [[ "$private_link" != /* ]]; then
+    private_link="$(dirname -- "$private_bin")/$private_link"
+  fi
+  private_destination="$(realpath -ms -- "$private_link")"
+  npm_destination="$(realpath -ms -- "$npm_bin")"
+  if [[ ! -L "$private_bin" || "$private_destination" != "$npm_destination" ]]; then
+    printf '%s updates would install to %s, but T3 Code selects %s first.\n' "$label" "$npm_bin" "$private_bin" >&2
+    printf 'This existing/custom provider does not receive T3 Code managed updates. In Settings > Providers, deliberately switch %s to managed mode to use T3 Code updates, preserving your configuration and home directory.\n' "$label" >&2
+    exit 1
   fi
 fi
 

@@ -1,4 +1,13 @@
 .flatpak-builder
+.flatpak-builder-*
 builddir
+builddir-*
 repo
-t3code.flatpak
+repo-*
+out/
+t3code*.flatpak
+*.flatpak.sha256
+*.verification.txt
+desktop-smoke-evidence/
+__pycache__/
+*.pyc

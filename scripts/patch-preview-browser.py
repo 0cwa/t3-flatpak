@@ -6,6 +6,7 @@ contract over the live server modules and their integration sites, rather than
 over incidental bundler filenames, symbol numbers, or unrelated module bytes.
 """
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -114,7 +115,10 @@ def patch_android_device_operations(source):
     elif not old_shutdown_sites:
         # v0.1.13 moved the timeout into DeviceHubOperations and already uses
         # 45 seconds for Android shutdowns, so that behavior needs no rewrite.
-        timeout = syntax_matches(source, re.compile(r"const ANDROID_SHUTDOWN_TIMEOUT = seconds\(45\);"))
+        timeout = syntax_matches(
+            source,
+            re.compile(r"const ANDROID_SHUTDOWN_TIMEOUT = " + re.escape(durations[0]["seconds"]) + r"\(45\);"),
+        )
         use = syntax_matches(source, re.compile(r"ANDROID_SHUTDOWN_TIMEOUT\)\.pipe\(catch_\(\(cause\) => emulatorExited\("))
         if len(timeout) != 1 or len(use) != 1:
             raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
@@ -124,6 +128,13 @@ def patch_android_device_operations(source):
 
 # T3 0.1.11 already keeps check delivery independent of comment API failures.
 # The installed runtime test retains those regression cases without a patch.
+
+PR_WATCH_OWED_BEFORE_013 = (
+    '\t\tconst owed = passedNow && passed ? checks.filter((check) => check.required !== true && owedChecks.includes(check.name)).map((check) => check.name) : [];\n'
+)
+PR_WATCH_OWED_BEFORE_014 = (
+    '\t\tconst owed = !gateFailed && told.length > 0 ? checks.filter((check) => check.required !== true && owedChecks.includes(check.name)).map((check) => check.name) : [];\n'
+)
 
 PR_WATCH_COMPLETION_REPLACEMENTS = (
     (
@@ -148,7 +159,7 @@ PR_WATCH_COMPLETION_REPLACEMENTS = (
         '\t\t\t});',
     ),
     (
-        '\t\tconst owed = passedNow && passed ? checks.filter((check) => check.required !== true && owedChecks.includes(check.name)).map((check) => check.name) : [];\n',
+        (PR_WATCH_OWED_BEFORE_013, PR_WATCH_OWED_BEFORE_014),
         '',
     ),
     (
@@ -376,9 +387,15 @@ def syntax_matches(source, pattern):
     return [match for match in matches if _match_start(match) in starts]
 
 
+def _contract_pattern(before):
+    if isinstance(before, tuple):
+        return re.compile("|".join(re.escape(variant) for variant in before))
+    return re.compile(re.escape(before))
+
+
 def apply_contracts(source, replacements, error):
     """Apply exact, unique code contracts together; ignore quoted lookalikes."""
-    groups = [(list(re.finditer(re.escape(before), source)), after) for before, after in replacements]
+    groups = [(list(_contract_pattern(before).finditer(source)), after) for before, after in replacements]
     starts = _syntax_offsets(source, {
         _match_start(match) for matches, _ in groups for match in matches
     })
@@ -591,21 +608,116 @@ def rewrite_archive(filename, replacements):
         temporary.unlink(missing_ok=True)
 
 
-def patch_archive(filename):
-    resolved = resolve_archive(filename)
-    server, runtime = resolved["server"], resolved["runtime"]
-    sources = resolved["sources"]
+DESKTOP_NAME_BEFORE = b"com.t3tools.T3Code.desktop"
+DESKTOP_NAME_AFTER = b"com.t3tools.t3code.desktop"
+
+
+def rewrite_desktop_name(filename, *, check=False):
+    """Rewrite Electron's desktop name in app.asar while updating file integrity."""
+    archive = Path(filename)
+    before_count = 0
+    after_count = 0
+    matched = []
+    with archive.open("rb") as stream:
+        header, payload = read_header(stream)
+        for name, entry in entries(header):
+            stream.seek(payload + int(entry["offset"]))
+            data = stream.read(entry["size"])
+            if len(data) != entry["size"]:
+                raise ValueError(f"Truncated archive entry: {name}")
+            count = data.count(DESKTOP_NAME_BEFORE)
+            after_count += data.count(DESKTOP_NAME_AFTER)
+            if count:
+                before_count += count
+                matched.append((name, data))
+    if before_count != 1:
+        raise ValueError(
+            f"Desktop name rewrite expected exactly one {DESKTOP_NAME_BEFORE.decode()!r} in archive; "
+            f"found {before_count}"
+        )
+    if after_count != 0:
+        raise ValueError(
+            f"Desktop name rewrite found unexpected {DESKTOP_NAME_AFTER.decode()!r} in archive; "
+            f"found {after_count}"
+        )
+    if not check:
+        target_name, data = matched[0]
+        rewrite_archive(archive, {target_name: data.replace(DESKTOP_NAME_BEFORE, DESKTOP_NAME_AFTER)})
+    return matched[0][0]
+
+
+def _run_patch_subsystems(sources, server, runtime):
+    """Run Preview, PR watch, and Android patchers, collecting all subsystem failures."""
+    errors = []
+    server_patched = None
+    try:
+        server_patched = patch_server(sources[server])
+    except (ValueError, KeyError, IndexError) as error:
+        errors.append(f"Preview: {error}")
+
+    pr_watch_patched = None
+    try:
+        pr_watch_patched = patch_pr_watch_completion(sources[runtime])
+    except (ValueError, KeyError, IndexError) as error:
+        errors.append(f"PR watch: {error}")
+    try:
+        pr_watch_patched = patch_pr_watch_delivery(
+            sources[runtime] if pr_watch_patched is None else pr_watch_patched
+        )
+    except (ValueError, KeyError, IndexError) as error:
+        errors.append(f"PR watch: {error}")
+
+    try:
+        patch_android_device_operations(sources[runtime])
+    except (ValueError, KeyError, IndexError) as error:
+        errors.append(f"Android: {error}")
+
+    if errors:
+        raise ValueError("\n".join(errors))
+
+    runtime_patched = patch_android_device_operations(pr_watch_patched)
+    return {
+        server: server_patched.encode(),
+        runtime: runtime_patched.encode(),
+    }
+
+
+def patch_archive(filename, *, check=False):
+    archive = Path(filename)
+    resolved = resolve_archive(archive)
     # Resolve and validate every patch in memory first. A changed contract must
     # leave the complete original archive untouched, including its integrity.
-    replacements = {
-        server: patch_server(sources[server]).encode(),
-        runtime: patch_android_device_operations(patch_pr_watch_delivery(patch_pr_watch_completion(sources[runtime]))).encode(),
-    }
-    rewrite_archive(Path(filename), replacements)
+    replacements = _run_patch_subsystems(resolved["sources"], resolved["server"], resolved["runtime"])
+    if not check:
+        rewrite_archive(archive, replacements)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Validate or apply Flatpak integration patches to T3 Code's app.asar."
+    )
+    parser.add_argument("archive", type=Path, help="Path to resources/app.asar")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate integration patches in memory without modifying the archive",
+    )
+    parser.add_argument(
+        "--rewrite-desktop-name",
+        action="store_true",
+        help="Rewrite com.t3tools.T3Code.desktop to com.t3tools.t3code.desktop in app.asar",
+    )
+    args = parser.parse_args(argv)
+    try:
+        if args.rewrite_desktop_name:
+            rewrite_desktop_name(args.archive, check=args.check)
+        else:
+            patch_archive(args.archive, check=args.check)
+    except (OSError, ValueError, KeyError, IndexError, struct.error) as error:
+        action = "Desktop name rewrite" if args.rewrite_desktop_name else "Archive patch"
+        mode = " check" if args.check else ""
+        sys.exit(f"{action}{mode} failed:\n{error}")
 
 
 if __name__ == "__main__":
-    try:
-        patch_archive(Path(sys.argv[1]))
-    except (OSError, ValueError, KeyError, IndexError, struct.error) as error:
-        sys.exit(f"Preview isolation patch failed: {error}")
+    main()

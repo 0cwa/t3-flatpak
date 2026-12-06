@@ -22,6 +22,8 @@ class FlatpakSecurityTests(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
         self.assertEqual(result.returncode, 0 if allowed else 1, result.stdout + result.stderr)
+        if not allowed:
+            self.assertIn("FAIL:", result.stderr)
 
     def test_yaml_scalar_forms_cannot_hide_host_access(self):
         for source in (
@@ -99,22 +101,31 @@ class FlatpakSecurityTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.check_source(source, False)
 
-    def check_installed_permissions(self, grant, allowed, persistent=".ssh;.pi;.gemini;.local/bin;"):
-        boundary = CHECKER.parents[1] / "tests/check-ssh-boundary.sh"
-        code = boundary.read_text().split(
-            'python3 - "$test_root/permissions" <<\'PY\'\n', 1
-        )[1].split("\nPY\n", 1)[0]
+    def check_installed_permissions(
+        self,
+        grant,
+        allowed,
+        persistent=".ssh;.pi;.gemini;.local/bin;",
+        sockets="",
+        devices="dri;kvm;",
+        bus_policy="",
+    ):
         with tempfile.TemporaryDirectory() as directory:
             metadata = Path(directory) / "permissions"
             metadata.write_text(
-                "[Context]\ndevices=dri;kvm;\n"
+                f"[Context]\nsockets={sockets}\ndevices={devices}\n"
                 f"persistent={persistent}\nfilesystems={grant};\n"
+                + (f"[Session Bus Policy]\n{bus_policy}\n" if bus_policy else "")
             )
             result = subprocess.run(
-                [sys.executable, "-c", code, str(metadata)],
+                [sys.executable, str(CHECKER), "--installed", str(metadata)],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(result.returncode, 0 if allowed else 1, result.stdout + result.stderr)
+            if not allowed:
+                self.assertIn("FAIL:", result.stderr)
+        if not allowed:
+            self.assertIn("FAIL:", result.stderr)
 
     def test_installed_permissions_reject_credential_files_and_parents(self):
         for grant, allowed in (
@@ -152,6 +163,13 @@ class FlatpakSecurityTests(unittest.TestCase):
             with self.subTest(persistent=persistent):
                 self.check_installed_permissions("", False, persistent)
         self.check_installed_permissions("", True)
+
+    def test_installed_permissions_reject_ssh_auth_wide_devices_and_bus_portal(self):
+        self.check_installed_permissions("", False, sockets="wayland;ssh-auth;")
+        self.check_installed_permissions("", False, devices="dri;kvm;all;")
+        self.check_installed_permissions("", False, bus_policy="org.freedesktop.Flatpak=talk")
+        self.check_installed_permissions("", False, bus_policy="org.freedesktop.*=talk")
+        self.check_installed_permissions("", True, bus_policy="org.freedesktop.Flatpak=none")
 
     def test_safe_yaml_and_app_private_persistence_remain_allowed(self):
         self.check_source(

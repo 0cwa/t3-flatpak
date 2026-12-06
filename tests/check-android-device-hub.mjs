@@ -1,6 +1,7 @@
 // Run against the installed expo-device-hub, with a fake adb client.
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -12,7 +13,7 @@ if (process.env.T3_TEST_APPLY_ANDROID_HUB_PATCH === "1") {
 }
 const { createRouter } = await import(routerModule);
 
-const scratch = await mkdtemp(join(process.env.T3_TEST_SCRATCH, "android-hub."));
+const scratch = await mkdtemp(join(process.env.T3_TEST_SCRATCH || tmpdir(), "android-hub."));
 const adb = join(scratch, "adb");
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfxcAAAAASUVORK5CYII=",
@@ -36,8 +37,8 @@ const router = createRouter({ sessionToken: token }, {
     throw new Error("emulator video stream unavailable");
   },
 });
-const request = (method, device, headers = { Authorization: `Bearer ${token}` }) =>
-  router.handleRequest(new Request(`http://localhost/api/screenshot?device=${device}`, {
+const request = (method, device, headers = { Authorization: `Bearer ${token}` }, query = "") =>
+  router.handleRequest(new Request(`http://localhost/api/screenshot?device=${device}${query}`, {
     method, headers,
   }));
 
@@ -52,8 +53,20 @@ try {
   const response = await request("POST", "emulator-5556");
   assert.equal(response.status, 200, "An unavailable stream must not prevent a screenshot");
   assert.equal(response.headers.get("content-type"), "image/png");
+  assert.ok(response.headers.get("x-expo-screenshot-metadata"), "0.26.1 screenshot response must include metadata header");
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
   assert.equal(starts, 0, "Taking a screenshot must not start streaming");
+
+  const base64Response = await request("POST", "emulator-5556", undefined, "&format=base64");
+  assert.equal(base64Response.status, 200);
+  const base64Payload = await base64Response.json();
+  assert.equal(base64Payload.ok, true);
+  assert.equal(base64Payload.mimeType, "image/png");
+  assert.equal(base64Payload.data, png.toString("base64"));
+
+  const invalidOptions = await request("POST", "emulator-5556", undefined, "&format=bmp");
+  assert.equal(invalidOptions.status, 400);
+  assert.equal(starts, 0, "Invalid screenshot options must not start streaming");
 
   const rejected = await request("POST", "emulator-5560");
   assert.equal(rejected.status, 400, "Capture errors must remain errors");

@@ -59,7 +59,7 @@ modules:
     buildsystem: simple
     build-commands:
       - ./configure --prefix=/app --enable-static --enable-pic --disable-cli
-      - make -j4
+      - make -j"${FLATPAK_BUILDER_N_JOBS:-4}"
       - make install
       - install -Dm644 COPYING /app/share/licenses/t3code/x264-COPYING
     sources:
@@ -71,7 +71,7 @@ modules:
     buildsystem: simple
     build-commands:
       - ./configure --prefix=/app --disable-shared --enable-static --enable-gpl --enable-libx264 --disable-doc --disable-ffplay --disable-ffprobe
-      - make -j4
+      - make -j"${FLATPAK_BUILDER_N_JOBS:-4}"
       - make install
       - install -Dm644 COPYING.GPLv2 /app/share/licenses/t3code/ffmpeg-COPYING.GPLv2
     sources:
@@ -98,7 +98,7 @@ modules:
   - name: git
     buildsystem: simple
     build-commands:
-      - make prefix=/app NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_PERL=YesPlease NO_RUST=YesPlease all
+      - make -j"${FLATPAK_BUILDER_N_JOBS:-4}" prefix=/app NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_PERL=YesPlease NO_RUST=YesPlease all
       - make prefix=/app NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_PERL=YesPlease NO_RUST=YesPlease install
     sources:
       - type: archive
@@ -140,7 +140,7 @@ modules:
     buildsystem: simple
     build-commands:
       - ./configure --prefix=/app
-      - make
+      - make -j"${FLATPAK_BUILDER_N_JOBS:-4}"
       - make install
     sources:
       - type: archive
@@ -151,7 +151,7 @@ modules:
     buildsystem: simple
     build-commands:
       - ./configure --prefix=/app --sysconfdir=/app/etc/ssh --with-privsep-path=/app/var/empty --without-pam
-      - make ssh scp sftp ssh-add ssh-agent ssh-keygen ssh-keyscan
+      - make -j"${FLATPAK_BUILDER_N_JOBS:-4}" ssh scp sftp ssh-add ssh-agent ssh-keygen ssh-keyscan
       - install -d /app/bin /app/etc/ssh
       - install -m755 ssh scp sftp ssh-add ssh-agent ssh-keygen ssh-keyscan /app/bin
       - install -m644 ssh_config /app/etc/ssh/ssh_config
@@ -174,31 +174,37 @@ modules:
       # Upstream calls app.setDesktopName("com.t3tools.T3Code.desktop"), which
       # Electron also uses as the Wayland app_id. Flatpak can only export
       # com.t3tools.t3code.desktop, so compositors cannot match the window to the
-      # installed desktop entry. Rewrite the name in place: both strings have the
-      # same length, so asar header offsets stay valid. Refuse to patch if the
-      # string moved or if Electron's embedded asar integrity fuse is enabled.
+      # installed desktop entry. Verify Electron's embedded asar integrity fuse
+      # is off (after validating the wire version and length bytes), then
+      # rewrite the desktop name through the ASAR patcher so per-file integrity
+      # hashes stay consistent.
       - |
-        asar=squashfs-root/resources/app.asar
-        old='com.t3tools.T3Code.desktop'
-        new='com.t3tools.t3code.desktop'
-        sentinel='dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX'
-        fuse_offset=$(grep -aobF "$sentinel" squashfs-root/t3code | head -n 1 | cut -d: -f1)
-        if [ -z "$fuse_offset" ]; then
-          echo "Electron fuse sentinel not found in t3code binary." >&2
-          exit 1
-        fi
-        integrity_fuse=$(dd if=squashfs-root/t3code bs=1 skip=$((fuse_offset + ${#sentinel} + 2 + 4)) count=1 status=none)
-        if [ "$integrity_fuse" = 1 ]; then
-          echo "EnableEmbeddedAsarIntegrityValidation is on; cannot patch app.asar." >&2
-          exit 1
-        fi
-        if [ "$(grep -aoF "$old" "$asar" | wc -l)" -ne 1 ]; then
-          echo "Expected exactly one '$old' in app.asar." >&2
-          exit 1
-        fi
-        sed -i "s/com\.t3tools\.T3Code\.desktop/$new/g" "$asar"
-        test "$(grep -aoF "$old" "$asar" | wc -l)" -eq 0
-        test "$(grep -aoF "$new" "$asar" | wc -l)" -eq 1
+        python3 - squashfs-root/t3code <<'PY'
+        from pathlib import Path
+        import sys
+
+        data = Path(sys.argv[1]).read_bytes()
+        sentinel = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"
+        offset = data.find(sentinel)
+        if offset == -1:
+            sys.exit("Electron fuse sentinel not found in t3code binary.")
+        if data.find(sentinel, offset + 1) != -1:
+            sys.exit("Unexpected multiple Electron fuse sentinels in t3code binary.")
+        wire_pos = offset + len(sentinel)
+        if wire_pos + 2 > len(data):
+            sys.exit("Truncated Electron fuse header in t3code binary.")
+        version, length = data[wire_pos], data[wire_pos + 1]
+        if version != 1 or length < 5:
+            sys.exit(f"Unsupported Electron fuse wire: version={version}, length={length}")
+        if wire_pos + 2 + length > len(data):
+            sys.exit("Truncated Electron fuse wire in t3code binary.")
+        integrity_fuse = data[wire_pos + 2 + 4]
+        if integrity_fuse not in (ord("0"), ord("1"), ord("r")):
+            sys.exit(f"Unexpected EnableEmbeddedAsarIntegrityValidation fuse byte: {integrity_fuse!r}")
+        if integrity_fuse == ord("1"):
+            sys.exit("EnableEmbeddedAsarIntegrityValidation is on; cannot patch app.asar.")
+        PY
+      - python3 patch-preview-browser.py --rewrite-desktop-name squashfs-root/resources/app.asar
       - desktop-file-edit --set-key="Exec" --set-value="startt3code %U" --set-icon=$FLATPAK_ID
         --add-mime-type=x-scheme-handler/t3code
         --remove-mime-type=x-scheme-handler/t3code-dev

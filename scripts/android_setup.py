@@ -234,7 +234,8 @@ def _java_home(extracted):
 
 def _system_image_id(value):
     match = re.fullmatch(
-        r"system-images;android-(\d+);([a-z0-9_]+);(x86_64)", value
+        r"system-images;android-([A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*);([a-z0-9]+(?:[._-][a-z0-9]+)*);(x86_64)",
+        value,
     )
     if not match:
         raise SetupError(
@@ -551,8 +552,8 @@ def setup_android(system_image, accept_licenses=False, root=None, downloader=Non
             java_env = os.environ.copy()
             java_env["JAVA_HOME"] = str(unpacked_java_home)
             java_env["PATH"] = str(unpacked_java_home / "bin") + os.pathsep + java_env.get("PATH", "")
-            android_user_home = Path(os.environ.get("ANDROID_USER_HOME", root / "user"))
-            android_avd_home = Path(os.environ.get("ANDROID_AVD_HOME", android_user_home / "avd"))
+            android_user_home = Path(os.environ.get("ANDROID_USER_HOME") or root / "user")
+            android_avd_home = Path(os.environ.get("ANDROID_AVD_HOME") or android_user_home / "avd")
             android_user_home.mkdir(parents=True, exist_ok=True)
             android_avd_home.mkdir(parents=True, exist_ok=True)
             sdkmanager_env = java_env.copy()
@@ -660,8 +661,8 @@ def diagnose(environ=None, output=None):
         sdk_ready = sdk_ready and state == "ready"
         print(f"  {relative}: {state}", file=output)
 
-    android_user_home = Path(environ.get("ANDROID_USER_HOME", data_root(environ) / "user"))
-    android_avd_home = Path(environ.get("ANDROID_AVD_HOME", android_user_home / "avd"))
+    android_user_home = Path(environ.get("ANDROID_USER_HOME") or data_root(environ) / "user")
+    android_avd_home = Path(environ.get("ANDROID_AVD_HOME") or android_user_home / "avd")
     print(f"Android preferences: {android_user_home}", file=output)
     print(f"AVD storage: {android_avd_home}", file=output)
 
@@ -669,7 +670,11 @@ def diagnose(environ=None, output=None):
     java_ready = False
     if java and java.is_file() and os.access(java, os.X_OK):
         try:
-            result = subprocess.run([str(java), "-version"], capture_output=True, text=True, check=False)
+            result = subprocess.run(
+                [str(java), "-version"], capture_output=True, text=True, check=False, timeout=15
+            )
+        except subprocess.TimeoutExpired:
+            print(f"Java: {java} (timed out after 15s)", file=output)
         except OSError as error:
             print(f"Java: {java} (failed to start: {error})", file=output)
         else:
@@ -688,7 +693,11 @@ def diagnose(environ=None, output=None):
         emulator = sdk / "emulator/emulator"
         if emulator.is_file() and os.access(emulator, os.X_OK):
             try:
-                result = subprocess.run([str(emulator), "-accel-check"], capture_output=True, text=True, check=False)
+                result = subprocess.run(
+                    [str(emulator), "-accel-check"], capture_output=True, text=True, check=False, timeout=15
+                )
+            except subprocess.TimeoutExpired:
+                print("  emulator acceleration check timed out after 15s", file=output)
             except OSError as error:
                 print(f"  emulator acceleration check failed to start: {error}", file=output)
             else:

@@ -60,7 +60,7 @@ Project directory access still requires an explicit per-path override.
 
 ## Sandbox runtime tools
 
-The Flatpak bundles sandbox-local `node`, `npm`, `npx`, `corepack`, `git`, OpenSSH client tools, and the `gh`, `glab`, and `tea` hosting CLIs. These are real binaries inside `/app`, not host wrappers. The launcher adds the app-private `~/.local/bin` to `PATH`, never the host's. The manifest does not grant host command execution, home access, or SSH-agent access.
+The Flatpak bundles sandbox-local `node`, `npm`, `npx`, `corepack`, `git`, `make`, OpenSSH client tools, and the `gh`, `glab`, and `tea` hosting CLIs. These are real binaries inside `/app`, not host wrappers. The launcher adds the app-private `~/.local/bin` to `PATH`, never the host's. The manifest does not grant host command execution, home access, or SSH-agent access.
 
 The launcher configures npm globals and cache under T3 Code app data:
 
@@ -628,9 +628,12 @@ installed-app regressions before publishing bundle artifacts. The Pages
 repository build passes the same checks before its separate signing job.
 
 **This package follows the latest stable T3 Code release automatically.** The
-`Update T3 Code AppImage` workflow checks upstream every hour. When the release
-URL and GitHub asset digest match the manifest, it skips the AppImage download
-and a redundant build. New assets are downloaded and hashed locally.
+`Update T3 Code AppImage` workflow checks upstream every hour. When GitHub
+publishes a SHA-256 `asset.digest`, `update-t3code-appimage.js` pins it
+directly without downloading the AppImage (skipping the build when the URL and
+digest already match the manifest, and letting Flatpak Builder verify the
+downloaded bytes during candidate validation); it falls back to downloading
+and hashing the AppImage locally only when no digest is published.
 
 A changed candidate must pass the source tests, Flatpak build, sandbox and
 persistence checks, and installed provider/browser/runtime regressions before
@@ -671,10 +674,12 @@ instead of publishing directly to `main`. Use its manual `allow_major` input
 when you intentionally want to review a major runtime upgrade.
 
 Codeberg/Forgejo Actions support is available in `.forgejo/workflows/build.yml`.
-It expects a self-hosted x86_64 runner labeled `flatpak-x86_64` with `flatpak`,
-`flatpak-builder`, network access to Flathub and GitHub release assets, and
-enough permissions for Flatpak builds. If hosted Codeberg CI is required instead
-of a maintained runner, Woodpecker is the practical Codeberg-hosted path.
+It targets a privileged `tumbleweed` runner container, installs build and check
+dependencies, runs `bash tests/check-publication.sh source`, builds the x86_64
+Flatpak bundle with network access to Flathub and GitHub release assets, and
+uploads `t3code.flatpak` and `t3code.flatpak.sha256` as the `t3code-flatpak`
+artifact. If hosted Codeberg CI is required instead of a runner that supports
+privileged Flatpak builds, Woodpecker is the practical Codeberg-hosted path.
 
 ## Contributor credits
 

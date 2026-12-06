@@ -17,6 +17,7 @@ jobs:
     name: Prepare latest upstream candidate
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.update.outputs.version }}
       tag: ${{ steps.prepare.outputs.tag }}
@@ -89,6 +90,7 @@ jobs:
     needs: update
     if: needs.update.outputs.needs_validation == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
       options: --privileged
@@ -130,6 +132,38 @@ jobs:
 
       - name: Check candidate source
         run: bash tests/check-publication.sh source
+
+      - name: Check candidate AppImage integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          appimage_source="$(node -e '
+            const fs = require("node:fs");
+            const manifest = fs.readFileSync("com.t3tools.t3code.yml", "utf8");
+            const matches = [...manifest.matchAll(
+              /url: (https:\/\/github\.com\/pingdotgg\/t3code\/releases\/download\/[^\s]+\/T3-Code-(?:[^\s/]+-)?x86_64\.AppImage)\n\s+dest-filename: T3-Code\.AppImage\n\s+sha256: ([a-f0-9]{64})\n\s+only-arches: \[x86_64\]/g
+            )];
+            if (matches.length !== 1) {
+              console.error(`Expected exactly one x86_64 AppImage source; found ${matches.length}`);
+              process.exit(1);
+            }
+            console.log(`${matches[0][1]} ${matches[0][2]}`);
+          ')"
+          read -r appimage_url appimage_sha256 <<< "$appimage_source"
+          work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/t3-appimage-precheck.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          curl -fsSL --retry 3 -o "$work/T3-Code.AppImage" "$appimage_url"
+          printf '%s  %s\n' "$appimage_sha256" "$work/T3-Code.AppImage" | sha256sum --check --status
+          chmod +x "$work/T3-Code.AppImage"
+          (
+            cd "$work"
+            ./T3-Code.AppImage --appimage-extract resources/app.asar >/dev/null || true
+            if [ ! -f squashfs-root/resources/app.asar ]; then
+              ./T3-Code.AppImage --appimage-extract >/dev/null
+            fi
+          )
+          python3 scripts/patch-preview-browser.py --check "$work/squashfs-root/resources/app.asar"
+          python3 scripts/patch-preview-browser.py --check --rewrite-desktop-name "$work/squashfs-root/resources/app.asar"
 
       - name: Build candidate bundle
         id: build-candidate
@@ -185,6 +219,7 @@ jobs:
     needs: [update, validate]
     if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && needs.update.result == 'success' && (needs.update.outputs.needs_validation == 'false' || needs.validate.result == 'success') }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
       actions: write
@@ -286,3 +321,32 @@ jobs:
           if [ "$PUBLISH_FLATPAK_REPO" = true ]; then
             dispatch_if_missing pages-flatpak-repo.yml main "$main_sha"
           fi
+
+  notify-failure:
+    name: Notify on scheduled validation failure
+    needs: [update, validate]
+    if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.update.outputs.needs_validation == 'true' && needs.validate.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or reuse failure notification issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.update.outputs.version }}
+          RELEASE_TAG: ${{ needs.update.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="T3 Code ${VERSION} Flatpak validation failed"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"$title\" in:title" --json title \
+            | jq -r --arg title "$title" 'any(.[]; .title == $title)')"
+          if [ "$existing" = true ]; then
+            echo "Failure notification issue already open for ${VERSION}."
+            exit 0
+          fi
+          body="$(printf 'Scheduled validation for T3 Code `%s` (`%s`) failed.\n\nWorkflow run: %s\n' \
+            "$VERSION" "$RELEASE_TAG" "$RUN_URL")"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"

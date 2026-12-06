@@ -44,11 +44,12 @@ class HostExecTest(unittest.TestCase):
         )
         self.destination = self.data / "npm-global" / "bin" / "host-exec"
 
-    def run_shim(self, cwd, *args):
+    def run_shim(self, cwd, *args, env=None):
+        run_env = self.env if env is None else env
         return subprocess.run(
             ["bash", self.shim, *args],
             cwd=cwd,
-            env={**self.env, "PWD": str(cwd)},
+            env={**run_env, "PWD": str(cwd)},
             capture_output=True,
             text=True,
             check=True,
@@ -84,6 +85,32 @@ class HostExecTest(unittest.TestCase):
             with self.subTest(cwd=cwd):
                 forwarded = json.loads(self.run_shim(cwd, "pwd").stdout)
                 self.assertEqual(forwarded[2], f"--directory={cwd}")
+
+    def test_translates_pi_and_gemini_persisted_directories(self):
+        for dirname in (".pi", ".gemini"):
+            backing = self.app_home / dirname / "sessions" / "demo"
+            backing.mkdir(parents=True)
+            (self.home / dirname).symlink_to(self.app_home / dirname)
+            for home in (self.home, self.physical):
+                with self.subTest(dirname=dirname, home=home):
+                    cwd = home / dirname / "sessions" / "demo"
+                    forwarded = json.loads(self.run_shim(cwd, "pwd").stdout)
+                    self.assertEqual(forwarded[2], f"--directory={backing}")
+
+    def test_uses_custom_flatpak_id_for_persisted_translation(self):
+        custom_id = "org.example.CustomT3"
+        custom_app_home = self.home / ".var" / "app" / custom_id
+        custom_backing = custom_app_home / ".pi" / "agent"
+        custom_backing.mkdir(parents=True)
+        (self.home / ".pi").symlink_to(custom_app_home / ".pi")
+        forwarded = json.loads(
+            self.run_shim(
+                self.home / ".pi" / "agent",
+                "pwd",
+                env={**self.env, "FLATPAK_ID": custom_id},
+            ).stdout
+        )
+        self.assertEqual(forwarded[2], f"--directory={custom_backing}")
 
     def test_installs_through_packaged_launcher_link(self):
         launcher = self.root / "t3code-install-host-exec"

@@ -284,6 +284,18 @@ class AndroidSetupTests(unittest.TestCase):
             ["/app/lib/t3-android/android_setup.py", "setup", "--help"],
             invoke("setup", "--help"),
         )
+        self.assertEqual(
+            ["/app/lib/t3-android/android_setup.py", "-h"],
+            invoke("-h"),
+        )
+        self.assertEqual(
+            ["/app/lib/t3-android/android_setup.py", "--help"],
+            invoke("--help"),
+        )
+        self.assertEqual(
+            ["/app/lib/t3-android/android_setup.py", "diagnostics"],
+            invoke("diagnostics"),
+        )
         result = subprocess.run(
             ["/bin/bash", str(ROOT / "t3code-android-diagnostics")],
             env=env, capture_output=True, check=False,
@@ -868,6 +880,86 @@ class AndroidSetupTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn(f"Java: {explicit_java}", result.stdout)
         self.assertIn('openjdk version "17.0.99"', result.stdout)
+
+    def test_system_image_id_accepts_dotted_and_hyphenated_segments(self):
+        for image_id in (
+            "system-images;android-36;google_apis;x86_64",
+            "system-images;android-36.1;google_apis;x86_64",
+            "system-images;android-35-ext14;google_apis;x86_64",
+            "system-images;android-35;android-tv;x86_64",
+            "system-images;android-35;google_apis_playstore;x86_64",
+        ):
+            with self.subTest(image_id=image_id):
+                self.assertEqual(image_id, android_setup._system_image_id(image_id))
+
+        for bad_id in (
+            "system-images;android-35;google_apis;arm64-v8a",
+            "system-images;android-..;google_apis;x86_64",
+            "system-images;android-35;../bad;x86_64",
+            "system-images;android-;google_apis;x86_64",
+        ):
+            with self.subTest(bad_id=bad_id):
+                with self.assertRaises(android_setup.SetupError):
+                    android_setup._system_image_id(bad_id)
+
+    def test_diagnostics_empty_android_home_vars_fall_back_to_defaults(self):
+        data = self.root / "data"
+        output = io.StringIO()
+        with mock.patch.object(android_setup.os, "access", return_value=False):
+            result = android_setup.diagnose(
+                {
+                    "XDG_DATA_HOME": str(data),
+                    "ANDROID_USER_HOME": "",
+                    "ANDROID_AVD_HOME": "",
+                    "PATH": "",
+                },
+                output,
+            )
+        report = output.getvalue()
+        expected_user = data / "t3code/android/user"
+        expected_avd = expected_user / "avd"
+        self.assertEqual(1, result)
+        self.assertIn(f"Android preferences: {expected_user}", report)
+        self.assertIn(f"AVD storage: {expected_avd}", report)
+
+    def test_diagnostics_handles_subprocess_timeouts_cleanly(self):
+        data = self.root / "data"
+        sdk = data / "t3code/android/sdk/current"
+        emulator = sdk / "emulator/emulator"
+        emulator.parent.mkdir(parents=True)
+        emulator.write_text("#!/bin/sh\nexit 0\n")
+        emulator.chmod(0o755)
+        java_home = self.root / "slow-java"
+        java_bin = java_home / "bin/java"
+        java_bin.parent.mkdir(parents=True)
+        java_bin.write_text("#!/bin/sh\nexit 0\n")
+        java_bin.chmod(0o755)
+
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs.get("timeout")))
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 15))
+
+        output = io.StringIO()
+        with (
+            mock.patch.object(android_setup.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(android_setup.Path, "exists", return_value=True),
+        ):
+            result = android_setup.diagnose(
+                {
+                    "XDG_DATA_HOME": str(data),
+                    "JAVA_HOME": str(java_home),
+                    "PATH": "",
+                },
+                output,
+            )
+        report = output.getvalue()
+        self.assertEqual(1, result)
+        self.assertTrue(all(timeout == 15 for _, timeout in calls))
+        self.assertEqual(2, len(calls))
+        self.assertIn("timed out after 15s", report)
+        self.assertIn("emulator acceleration check timed out after 15s", report)
 
 
 if __name__ == "__main__":

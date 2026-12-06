@@ -205,7 +205,8 @@ def plan(scope, args, arch, metadata):
             raise ControllerError("choose a specific project directory")
         if any(char in str(directory) for char in ":;\\\r\n"):
             raise ControllerError("the project path contains a Flatpak permission delimiter")
-        command = ["flatpak", "override", scope, f"--filesystem={directory}:ro", APP]
+        mode = "rw" if args.rw else "ro"
+        command = ["flatpak", "override", scope, f"--filesystem={directory}:{mode}", APP]
     else:
         branches = tool_branches(metadata)
         if len(branches) != 1:
@@ -221,7 +222,7 @@ def plan(scope, args, arch, metadata):
     print("Preview only. Restart T3 Code after applying the command.")
 
 
-def main():
+def main(argv=None, *, flatpak_info=Path("/.flatpak-info")):
     parser = argparse.ArgumentParser(description=__doc__)
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--user", dest="scope", action="store_const", const="--user")
@@ -232,13 +233,19 @@ def main():
     commands.add_parser("check-path").add_argument("path", type=Path)
     plans = commands.add_parser("plan", help="preview a command without applying it")
     kinds = plans.add_subparsers(dest="kind", required=True)
-    kinds.add_parser("project").add_argument("directory", type=Path)
+    project = kinds.add_parser("project")
+    project.add_argument("directory", type=Path)
+    project.add_argument(
+        "--rw",
+        action="store_true",
+        help="grant read-write access instead of read-only",
+    )
     extension = kinds.add_parser("extension")
     extension.add_argument("remote")
     extension.add_argument("extension")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
-        if Path("/.flatpak-info").is_file():
+        if flatpak_info.is_file():
             raise ControllerError("run this controller in a host terminal outside Flatpak")
         ref, arch, metadata = deployed(args.scope)
         if args.command == "status":

@@ -22,8 +22,13 @@ class InstallProviderTest(unittest.TestCase):
         self.fake_bin = self.data / "npm-global" / "bin"
         self.fake_bin.mkdir(parents=True)
         self.marker = self.root / "npm-called"
+        self.prefix_marker = self.root / "npm-prefix"
         npm = self.fake_bin / "npm"
-        npm.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" > '{self.marker}'\n")
+        npm.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$*\" > '{self.marker}'\n"
+            f"printf '%s\\n' \"$NPM_CONFIG_PREFIX\" > '{self.prefix_marker}'\n"
+        )
         npm.chmod(0o755)
         self.env = {
             **os.environ,
@@ -33,15 +38,17 @@ class InstallProviderTest(unittest.TestCase):
             "PATH": os.environ.get("PATH", ""),
         }
 
-    def run_installer(self, provider="codex"):
+    def run_installer(self, *args):
+        if not args:
+            args = ("codex",)
         return subprocess.run(
-            ["bash", str(INSTALLER), provider], env=self.env,
+            ["bash", str(INSTALLER), *args], env=self.env,
             text=True, capture_output=True,
         )
 
-    def add_private_codex(self, target=None):
-        launcher = self.home / ".local" / "bin" / "codex"
-        launcher.parent.mkdir(parents=True)
+    def add_private_binary(self, binary="codex", target=None):
+        launcher = self.home / ".local" / "bin" / binary
+        launcher.parent.mkdir(parents=True, exist_ok=True)
         if target is None:
             launcher.write_text("legacy launcher\n")
             launcher.chmod(0o755)
@@ -50,7 +57,7 @@ class InstallProviderTest(unittest.TestCase):
         return launcher
 
     def test_legacy_private_launcher_refuses_before_npm(self):
-        launcher = self.add_private_codex()
+        launcher = self.add_private_binary("codex")
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(str(launcher), result.stderr)
@@ -64,21 +71,25 @@ class InstallProviderTest(unittest.TestCase):
         self.assertIn("install -g @openai/codex@latest", self.marker.read_text())
 
     def test_private_link_to_same_npm_install_runs(self):
-        npm_codex = self.data / "npm-global" / "bin" / "codex"
-        npm_codex.parent.mkdir(parents=True, exist_ok=True)
-        npm_codex.write_text("npm codex\n")
-        npm_codex.chmod(0o755)
-        self.add_private_codex(npm_codex)
-        result = self.run_installer()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(self.marker.exists())
+        for provider in ("codex", "claude", "opencode", "pi"):
+            with self.subTest(provider=provider):
+                if self.marker.exists():
+                    self.marker.unlink()
+                npm_bin = self.data / "npm-global" / "bin" / provider
+                npm_bin.parent.mkdir(parents=True, exist_ok=True)
+                npm_bin.write_text(f"npm {provider}\n")
+                npm_bin.chmod(0o755)
+                self.add_private_binary(provider, npm_bin)
+                result = self.run_installer(provider)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.marker.exists())
 
     def test_separate_links_to_legacy_release_refuse(self):
         legacy = self.data / "providers" / "codex" / "old" / "bin" / "codex"
         legacy.parent.mkdir(parents=True)
         legacy.write_text("legacy codex\n")
         legacy.chmod(0o755)
-        private = self.add_private_codex(legacy)
+        private = self.add_private_binary("codex", legacy)
         npm_codex = self.data / "npm-global" / "bin" / "codex"
         npm_codex.parent.mkdir(parents=True, exist_ok=True)
         npm_codex.symlink_to(legacy)
@@ -89,10 +100,50 @@ class InstallProviderTest(unittest.TestCase):
         self.assertEqual(npm_codex.readlink(), legacy)
 
     def test_other_provider_is_unchanged(self):
-        self.add_private_codex()
+        self.add_private_binary("codex")
         result = self.run_installer("claude")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("@anthropic-ai/claude-code@latest", self.marker.read_text())
+
+    def test_shadowing_guard_applies_to_all_providers(self):
+        for provider in ("codex", "claude", "opencode", "pi"):
+            with self.subTest(provider=provider):
+                if self.marker.exists():
+                    self.marker.unlink()
+                launcher = self.add_private_binary(provider)
+                result = self.run_installer(provider)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(str(launcher), result.stderr)
+                self.assertIn("managed mode", result.stderr)
+                self.assertFalse(self.marker.exists())
+
+    def test_pi_uses_ignore_scripts_and_opencode_installs(self):
+        pi_result = self.run_installer("pi")
+        self.assertEqual(pi_result.returncode, 0, pi_result.stderr)
+        self.assertEqual(
+            self.marker.read_text().strip(),
+            "install -g --ignore-scripts @earendil-works/pi-coding-agent@latest",
+        )
+        self.assertEqual(
+            self.prefix_marker.read_text().strip(),
+            str(self.data / "npm-global"),
+        )
+
+        opencode_result = self.run_installer("opencode")
+        self.assertEqual(opencode_result.returncode, 0, opencode_result.stderr)
+        self.assertEqual(
+            self.marker.read_text().strip(),
+            "install -g opencode-ai@latest",
+        )
+
+    def test_invalid_provider_exits_2_with_usage(self):
+        result = self.run_installer("invalid")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(
+            result.stderr.strip(),
+            "usage: t3code-install-provider {codex|claude|opencode|pi}",
+        )
+        self.assertFalse(self.marker.exists())
 
 
 if __name__ == "__main__":

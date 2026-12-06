@@ -8,7 +8,7 @@ fi
 
 workdir=$PWD
 physical_home=$(cd -P -- "$HOME" && pwd -P)
-app_home="$HOME/.var/app/com.t3tools.t3code"
+app_home="$HOME/.var/app/${FLATPAK_ID:-com.t3tools.t3code}"
 
 # A worktree may be reported under either the logical or physical home path.
 case "$workdir/" in
@@ -17,7 +17,7 @@ case "$workdir/" in
     *) relative='' ;;
 esac
 
-for persisted in .t3 .codex .claude .ssh .agents .agent-private .local/bin; do
+for persisted in .t3 .pi .gemini .codex .claude .ssh .agents .agent-private .local/bin; do
     case "$relative/" in
         "$persisted/"*)
             # A filesystem override can expose a different directory here.
