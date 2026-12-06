@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -47,7 +49,7 @@ def integration_modules(suffix="new", symbol="901"):
         "const noticeKind = command.notification?.source.kind;",
         "const SCREENSHOT_TIMEOUT = seconds$8(20);",
         PATCH.PR_WATCH_GOAL_BEFORE, PATCH.PR_WATCH_GOAL_GATE_BEFORE,
-        *(before for before, _ in PATCH.PR_WATCH_COMPLETION_REPLACEMENTS),
+        *(before[0] if isinstance(before, tuple) else before for before, _ in PATCH.PR_WATCH_COMPLETION_REPLACEMENTS),
         PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE,
         json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE),
     ])
@@ -80,28 +82,68 @@ class PreviewPatchTests(unittest.TestCase):
                     PATCH.patch_android_device_operations(source + site)
 
     def test_android_node_arguments_preserve_platform_preloads_and_shutdown_timeout(self):
-        source = "\n".join((
+        for suffix in ("", "$8"):
+            with self.subTest(suffix=suffix):
+                source = "\n".join((
+                    PATCH.ANDROID_NODE_ARGS_BEFORE,
+                    f"const ANDROID_SHUTDOWN_TIMEOUT = seconds{suffix}(45);",
+                    'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
+                    json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE_013),
+                    f"const SCREENSHOT_TIMEOUT = seconds{suffix}(20);",
+                ))
+                result = PATCH.patch_android_device_operations(source)
+                self.assertIn(PATCH.ANDROID_NODE_ARGS_AFTER, result)
+                self.assertIn('platform === "linux" ? ["--import", "/app/lib/t3-android/device-hub.mjs", entryPath]', result)
+                self.assertIn('platform === "win32" ? [\n\t"--import",\n\t`data:text/javascript,${encodeURIComponent(WINDOWS_EMULATOR_PRELOAD)}`,\n\tentryPath', result)
+                self.assertIn(': [entryPath];', result)
+                self.assertIn(f"const ANDROID_SHUTDOWN_TIMEOUT = seconds{suffix}(45);", result)
+                self.assertEqual(result.count("ANDROID_SHUTDOWN_TIMEOUT).pipe"), 1)
+
+        base_source = "\n".join((
             PATCH.ANDROID_NODE_ARGS_BEFORE,
-            "const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);",
+            "const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);",
             'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
             json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE_013),
-            "const SCREENSHOT_TIMEOUT = seconds(20);",
+            "const SCREENSHOT_TIMEOUT = seconds$8(20);",
         ))
-        result = PATCH.patch_android_device_operations(source)
-        self.assertIn(PATCH.ANDROID_NODE_ARGS_AFTER, result)
-        self.assertIn('platform === "linux" ? ["--import", "/app/lib/t3-android/device-hub.mjs", entryPath]', result)
-        self.assertIn('platform === "win32" ? [\n\t"--import",\n\t`data:text/javascript,${encodeURIComponent(WINDOWS_EMULATOR_PRELOAD)}`,\n\tentryPath', result)
-        self.assertIn(': [entryPath];', result)
-        self.assertIn("const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);", result)
-        self.assertEqual(result.count("ANDROID_SHUTDOWN_TIMEOUT).pipe"), 1)
-
-        for invalid in (source.replace(PATCH.ANDROID_NODE_ARGS_BEFORE, "changed helper"),
-                        source + PATCH.ANDROID_NODE_ARGS_BEFORE,
-                        source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds(45);", ""),
-                        source.replace("ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))", "")):
+        for invalid in (base_source.replace(PATCH.ANDROID_NODE_ARGS_BEFORE, "changed helper"),
+                        base_source + PATCH.ANDROID_NODE_ARGS_BEFORE,
+                        base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", ""),
+                        base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", "const ANDROID_SHUTDOWN_TIMEOUT = seconds$9(45);"),
+                        base_source.replace("ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))", "")):
             with self.subTest(invalid=invalid[-80:]):
                 with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site / missing-SDK reason"):
                     PATCH.patch_android_device_operations(invalid)
+
+    def test_pr_watch_completion_supports_v013_and_v014_owed_expressions(self):
+        for variant_name, owed_line in (
+            ("v0.1.13", PATCH.PR_WATCH_OWED_BEFORE_013),
+            ("v0.1.14", PATCH.PR_WATCH_OWED_BEFORE_014),
+        ):
+            with self.subTest(variant=variant_name):
+                modules, server, runtime = integration_modules()
+                modules[runtime] = modules[runtime].replace(PATCH.PR_WATCH_OWED_BEFORE_013, owed_line)
+                with tempfile.TemporaryDirectory() as directory:
+                    archive = Path(directory) / "app.asar"
+                    write_archive(archive, modules)
+                    PATCH.patch_archive(archive)
+                    updated = PATCH.read_archive_modules(archive)
+                    self.assertNotIn(owed_line.strip(), updated[runtime])
+                    self.assertIn(PATCH.PR_WATCH_COMPLETION_REPLACEMENTS[0][1], updated[runtime])
+                    self.assertIn(PATCH.PR_WATCH_COMPLETION_REPLACEMENTS[1][1], updated[runtime])
+
+        base_completion = "\n".join(
+            before[0] if isinstance(before, tuple) else before
+            for before, _ in PATCH.PR_WATCH_COMPLETION_REPLACEMENTS
+        )
+        for invalid in (
+            base_completion.replace(PATCH.PR_WATCH_OWED_BEFORE_013, ""),
+            base_completion + "\n" + PATCH.PR_WATCH_OWED_BEFORE_014,
+            base_completion.replace(PATCH.PR_WATCH_OWED_BEFORE_013, "// " + PATCH.PR_WATCH_OWED_BEFORE_014),
+        ):
+            with self.subTest(invalid=invalid[-80:]):
+                with self.assertRaisesRegex(ValueError, "exactly one reviewed completion site"):
+                    PATCH.patch_pr_watch_completion(invalid)
 
     def test_pr_watch_goal_delivery_preserves_routing_guards(self):
         source = PATCH.PR_WATCH_GOAL_BEFORE + "\n" + PATCH.PR_WATCH_GOAL_GATE_BEFORE
@@ -325,6 +367,114 @@ export function documentation() { return "from ./description.mjs"; }
             with self.assertRaises(ValueError):
                 PATCH.patch_archive(archive)
             self.assertEqual(archive.read_bytes(), unchanged)
+
+    def test_patch_archive_aggregates_and_prefixes_all_subsystem_failures(self):
+        modules, server, runtime = integration_modules()
+        modules[server] = modules[server].replace(PATCH.REPLACEMENTS[2][0], "changed preview")
+        modules[runtime] = (
+            modules[runtime]
+            .replace(PATCH.PR_WATCH_COMPLETION_REPLACEMENTS[0][0], "changed pr watch")
+            .replace(PATCH.ANDROID_HUB_SPAWN_BEFORE, "changed android")
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            original = archive.read_bytes()
+            with self.assertRaises(ValueError) as caught:
+                PATCH.patch_archive(archive)
+            message = str(caught.exception)
+            self.assertIn("Preview:", message)
+            self.assertIn("PR watch:", message)
+            self.assertIn("Android:", message)
+            self.assertEqual(archive.read_bytes(), original)
+
+            cli = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/patch-preview-browser.py"), "--check", str(archive)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(cli.returncode, 0)
+            self.assertNotIn("Preview isolation patch failed:", cli.stderr)
+            self.assertIn("Preview:", cli.stderr)
+            self.assertIn("PR watch:", cli.stderr)
+            self.assertIn("Android:", cli.stderr)
+            self.assertEqual(archive.read_bytes(), original)
+
+    def test_check_flag_validates_without_modifying_archive(self):
+        modules, server, runtime = integration_modules()
+        modules[runtime] = modules[runtime].replace(PATCH.PR_WATCH_OWED_BEFORE_013, PATCH.PR_WATCH_OWED_BEFORE_014)
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            original = archive.read_bytes()
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/patch-preview-browser.py"), "--check", str(archive)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(archive.read_bytes(), original)
+
+    def test_rewrite_desktop_name_updates_integrity_and_rejects_bad_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            main_js = b'app.setDesktopName("com.t3tools.T3Code.desktop");\n'
+            other_js = b"console.log('keep');\n"
+            header = {"files": {
+                "apps": {"files": {"desktop": {"files": {
+                    "main.cjs": {"size": len(main_js), "offset": "0", "integrity": {"blockSize": 16}},
+                    "other.cjs": {"size": len(other_js), "offset": str(len(main_js))},
+                }}}}
+            }}
+            encoded = json.dumps(header).encode()
+            padding = b"\0" * (-(4 + len(encoded)) % 4)
+            size = 4 + len(encoded) + len(padding)
+            archive.write_bytes(
+                struct.pack("<4I", 4, size + 4, size, len(encoded)) + encoded + padding + main_js + other_js
+            )
+            before = archive.read_bytes()
+            dry_run = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/patch-preview-browser.py"),
+                 "--check", "--rewrite-desktop-name", str(archive)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(dry_run.returncode, 0, dry_run.stdout + dry_run.stderr)
+            self.assertEqual(archive.read_bytes(), before)
+
+            rewrite = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/patch-preview-browser.py"),
+                 "--rewrite-desktop-name", str(archive)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(rewrite.returncode, 0, rewrite.stdout + rewrite.stderr)
+            expected_main = b'app.setDesktopName("com.t3tools.t3code.desktop");\n'
+            with archive.open("rb") as stream:
+                updated_header, payload = PATCH.read_header(stream)
+                entry = updated_header["files"]["apps"]["files"]["desktop"]["files"]["main.cjs"]
+                self.assertEqual(entry["integrity"]["hash"], hashlib.sha256(expected_main).hexdigest())
+                self.assertEqual(
+                    entry["integrity"]["blocks"],
+                    [hashlib.sha256(expected_main[i:i + 16]).hexdigest() for i in range(0, len(expected_main), 16)],
+                )
+                stream.seek(payload + int(entry["offset"]))
+                self.assertEqual(stream.read(entry["size"]), expected_main)
+
+            # A second run (0 occurrences of old, 1 of new) must fail cleanly without modifying the archive.
+            rewritten_bytes = archive.read_bytes()
+            again = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/patch-preview-browser.py"),
+                 "--rewrite-desktop-name", str(archive)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(again.returncode, 0)
+            self.assertEqual(archive.read_bytes(), rewritten_bytes)
+
+            # Missing or duplicate desktop names are also rejected atomically.
+            for bad in (b"no desktop name", main_js + main_js):
+                with self.subTest(bad=bad):
+                    write_archive(archive, {"apps/desktop/main.cjs": bad})
+                    bad_bytes = archive.read_bytes()
+                    with self.assertRaises(ValueError):
+                        PATCH.rewrite_desktop_name(archive)
+                    self.assertEqual(archive.read_bytes(), bad_bytes)
 
 
 if __name__ == "__main__":
