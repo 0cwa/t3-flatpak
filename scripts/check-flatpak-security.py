@@ -1,32 +1,36 @@
 #!/usr/bin/env python3
 """Source-level regression check; not a Flatpak runtime confinement test."""
 
+import argparse
+import configparser
 from pathlib import Path
 import posixpath
 import re
 import sys
 
-import yaml
-
-
-class ManifestLoader(yaml.SafeLoader):
-    """Reject ambiguous duplicate keys instead of silently checking one value."""
-
-    def construct_mapping(self, node, deep=False):
-        self.flatten_mapping(node)
-        keys = set()
-        for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if not isinstance(key, str) or key in keys:
-                raise yaml.constructor.ConstructorError(
-                    None, None, "manifest keys must be unique strings", key_node.start_mark
-                )
-            keys.add(key)
-        return super().construct_mapping(node, deep=deep)
-
 
 def read_permissions(source):
-    manifest = yaml.load(source, Loader=ManifestLoader)
+    import yaml
+
+    class ManifestLoader(yaml.SafeLoader):
+        """Reject ambiguous duplicate keys instead of silently checking one value."""
+
+        def construct_mapping(self, node, deep=False):
+            self.flatten_mapping(node)
+            keys = set()
+            for key_node, _ in node.value:
+                key = self.construct_object(key_node, deep=deep)
+                if not isinstance(key, str) or key in keys:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, "manifest keys must be unique strings", key_node.start_mark
+                    )
+                keys.add(key)
+            return super().construct_mapping(node, deep=deep)
+
+    try:
+        manifest = yaml.load(source, Loader=ManifestLoader)
+    except yaml.YAMLError as error:
+        raise ValueError(error) from error
     if not isinstance(manifest, dict):
         raise ValueError("manifest must be a YAML mapping")
     permissions = manifest.get("finish-args")
@@ -133,13 +137,78 @@ def check_permissions(permissions):
     return errors
 
 
-def main():
-    manifest = Path(sys.argv[1] if len(sys.argv) > 1 else "com.t3tools.t3code.yml")
-    launcher = Path(sys.argv[2] if len(sys.argv) > 2 else "startt3code")
+def check_installed_permissions(permissions_path):
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str
+    try:
+        content = permissions_path.read_text()
+        parser.read_string(content)
+    except (OSError, configparser.Error) as error:
+        return [str(error)]
+    if not parser.has_section("Context"):
+        return ["missing [Context] section in installed permissions"]
+
+    errors = []
+    context = parser["Context"]
+    sockets = [entry for entry in context.get("sockets", "").split(";") if entry]
+    if "ssh-auth" in sockets:
+        errors.append("SSH agent must be opt-in")
+    for socket in sockets:
+        if socket in {"session-bus", "system-bus"}:
+            errors.append(f"unsafe default permission: --socket={socket}")
+
+    devices = {device for device in context.get("devices", "").split(";") if device}
+    if devices != {"dri", "kvm"}:
+        errors.append(f"Expected only the narrow dri and kvm grants: {sorted(devices)}")
+
+    persistent = {
+        posixpath.normpath(entry)
+        for entry in context.get("persistent", "").split(";")
+        if entry
+    }
+    for required in (".ssh", ".pi", ".gemini", ".local/bin"):
+        if required not in persistent:
+            errors.append(f"missing required persistent directory: {required}")
+
+    for grant in context.get("filesystems", "").split(";"):
+        if grant and unsafe_filesystem(grant):
+            errors.append(f"unsafe default permission: --filesystem={grant}")
+
+    if parser.has_section("Session Bus Policy"):
+        for name, mode in parser["Session Bus Policy"].items():
+            if includes_flatpak_bus_name(name) and mode != "none":
+                errors.append(f"unsafe session bus policy: {name}={mode}")
+
+    return errors
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--installed",
+        type=Path,
+        metavar="PERMISSIONS_FILE",
+        help="validate output of `flatpak info --show-permissions`",
+    )
+    parser.add_argument("manifest", nargs="?", type=Path)
+    parser.add_argument("launcher", nargs="?", type=Path)
+    args = parser.parse_args(argv)
+
+    if args.installed is not None:
+        if args.manifest is not None or args.launcher is not None:
+            parser.error("--installed does not take manifest or launcher arguments")
+        errors = check_installed_permissions(args.installed)
+        if errors:
+            sys.exit("FAIL:\n" + "\n".join(errors))
+        print("Installed permission checks passed")
+        return
+
+    manifest = args.manifest or Path("com.t3tools.t3code.yml")
+    launcher = args.launcher or Path("startt3code")
     try:
         permissions = read_permissions(manifest.read_text())
         launcher_source = launcher.read_text()
-    except (OSError, ValueError, yaml.YAMLError) as error:
+    except (OSError, ValueError) as error:
         sys.exit(f"FAIL: {error}")
     errors = check_permissions(permissions)
     if re.search(r"\bflatpak-spawn\b", launcher_source):

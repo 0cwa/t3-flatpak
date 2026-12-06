@@ -1,3 +1,7 @@
+import contextlib
+from importlib.machinery import SourceFileLoader
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -5,7 +9,9 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +19,12 @@ CONTROLLER = ROOT / "scripts/t3-flatpak-ctl"
 APP = "com.t3tools.t3code"
 REF = f"app/{APP}/x86_64/master"
 TOOLS = f"{APP}.Tools"
+
+_SPEC = importlib.util.spec_from_loader(
+    "t3_flatpak_ctl", SourceFileLoader("t3_flatpak_ctl", str(CONTROLLER))
+)
+ctl = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(ctl)
 
 
 class ControllerTest(unittest.TestCase):
@@ -68,11 +80,25 @@ class ControllerTest(unittest.TestCase):
                 "[Context]\nfilesystems=/running;\n[Environment]\nAPI_TOKEN=another-secret\n"
             )
 
-    def run_ctl(self, *args, succeeds=True):
+    def run_ctl(self, *args, succeeds=True, flatpak_info=None):
         self.responses_path.write_text(json.dumps(self.responses))
-        result = subprocess.run(
-            [sys.executable, CONTROLLER, *args],
-            capture_output=True, text=True, env=self.env,
+        info_path = self.root / "missing-flatpak-info" if flatpak_info is None else flatpak_info
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        returncode = 0
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            try:
+                ctl.main([str(arg) for arg in args], flatpak_info=info_path)
+            except SystemExit as exc:
+                returncode = exc.code if isinstance(exc.code, int) else 1
+        result = SimpleNamespace(
+            returncode=returncode,
+            stdout=stdout.getvalue(),
+            stderr=stderr.getvalue(),
         )
         self.assertEqual(result.returncode == 0, succeeds, result.stderr)
         return result
@@ -124,7 +150,25 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(shlex.split(command), [
             "flatpak", "override", "--user", f"--filesystem={project}:ro", APP,
         ])
+        rw_command, _ = self.run_ctl("plan", "project", "--rw", project).stdout.splitlines()
+        self.assertEqual(shlex.split(rw_command), [
+            "flatpak", "override", "--user", f"--filesystem={project}:rw", APP,
+        ])
         self.run_ctl("plan", "project", self.home, succeeds=False)
+
+    def test_refuses_to_run_when_flatpak_info_is_present(self):
+        present_info = self.root / "flatpak-info"
+        present_info.write_text("[Application]\nname=com.t3tools.t3code\n")
+        result = self.run_ctl("status", succeeds=False, flatpak_info=present_info)
+        self.assertIn("outside Flatpak", result.stderr)
+
+        if Path("/.flatpak-info").is_file():
+            cli = subprocess.run(
+                [sys.executable, str(CONTROLLER), "status"],
+                capture_output=True, text=True, env=self.env,
+            )
+            self.assertEqual(cli.returncode, 1)
+            self.assertIn("outside Flatpak", cli.stderr)
 
     def test_extension_plan_uses_the_declared_tools_branch(self):
         output = self.run_ctl("plan", "extension", "tools", f"{TOOLS}.Good").stdout
