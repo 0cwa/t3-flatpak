@@ -132,6 +132,19 @@ flatpak run --user --unset-env=SERVE_EMU_FFMPEG --filesystem="$tests_dir:ro" --f
     --env="T3_ENCODER_HUB_MODULE=$hub_encoder" --command=bash "$app" \
     "$tests_dir/check-android-launcher.sh" verify "$android_fixture_id"
 
+repo_root=$(cd -- "$tests_dir/.." && pwd)
+hub_entry="$test_root/hub/node_modules/expo-device-hub/dist/server/cli.mjs"
+test -f "$hub_entry"
+mkdir -p -- "$test_root/hub-scratch"
+flatpak run --user --filesystem="$repo_root:ro" --command=sh "$app" -ec \
+    'test -r /app/lib/t3-android/device-hub.mjs && test "$(sha256sum < /app/lib/t3-android/device-hub.mjs)" = "$(sha256sum < "$1")"' \
+    sh "$repo_root/android/device-hub.mjs"
+flatpak run --user --filesystem="$repo_root:ro" --filesystem="$test_root:rw" \
+    --env="T3_TEST_APPLY_ANDROID_HUB_PATCH=1" \
+    --env="T3_TEST_SCRATCH=$test_root/hub-scratch" \
+    --command=/app/bin/node "$app" \
+    "$tests_dir/check-android-device-hub.mjs" "$hub_entry"
+
 # Installing the app alone must neither install nor mount the fixture.
 if flatpak info --user "$extension//$extension_branch" >/dev/null 2>&1; then
     echo 'The test extension was unexpectedly installed with the application.' >&2
