@@ -124,7 +124,7 @@ run_android_launcher_check verify
 
 # The device hub is downloaded on demand by T3, not included in the bundle.
 # Pin the tested release and exercise its real resolver inside the installed app.
-npm install --prefix "$test_root/hub" --ignore-scripts --no-save --no-audit --no-fund expo-device-hub@0.22.1
+npm install --prefix "$test_root/hub" --ignore-scripts --no-save --no-audit --no-fund expo-device-hub@0.26.1
 hub_encoder="$test_root/hub/node_modules/expo-device-hub/vendor/serve-emu/dist/h264-encoder.js"
 test -f "$hub_encoder"
 flatpak run --user --unset-env=SERVE_EMU_FFMPEG --filesystem="$tests_dir:ro" --filesystem="$test_root:ro" \
