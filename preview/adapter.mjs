@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -52,9 +53,11 @@ function transferDirectory(page) {
 }
 
 async function copyUpload(source, directory, name, ancestors = new Set()) {
-  const stat = await fsp.stat(source);
+  const stat = await fsp.lstat(source);
   const destination = `/proc/self/fd/${directory.fd}/${name}`;
-  if (stat.isFile()) {
+  if (stat.isSymbolicLink()) {
+    throw new Error("Upload directory cannot contain symlinks.");
+  } else if (stat.isFile()) {
     await fsp.copyFile(source, destination, constants.COPYFILE_EXCL);
   } else if (stat.isDirectory()) {
     const key = `${stat.dev}:${stat.ino}`;
@@ -82,10 +85,15 @@ export async function stageUploads(page, paths) {
     if (!name) throw new Error("Uploading the filesystem root is unsupported.");
     const directory = await fsp.mkdtemp(path.join(root, "upload-"));
     const handle = await fsp.open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    let failed = false;
     try {
       await copyUpload(source, handle, name);
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       await handle.close();
+      if (failed) await remove(directory).catch(() => {});
     }
     page.once("close", () => void remove(directory).catch(() => {}));
     staged.push(path.join(directory, name));
@@ -98,19 +106,32 @@ export async function saveDownload(download, destination) {
   const source = await download.path();
   if (!source || path.dirname(source) !== root) throw new Error("Download escaped its staging directory.");
   const directory = await fsp.open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  const tempPath = path.join(
+    path.dirname(destination),
+    `.${path.basename(destination)}.t3-download-${randomBytes(8).toString("hex")}`,
+  );
   let input;
   let output;
+  let tempCreated = false;
   try {
     input = await fsp.open(`/proc/self/fd/${directory.fd}/${path.basename(source)}`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     if (!(await input.stat()).isFile()) throw new Error("Download is not a regular file.");
-    output = await fsp.open(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    output = await fsp.open(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    tempCreated = true;
     await pipeline(
       createReadStream("", { fd: input.fd, autoClose: false, emitClose: false }),
       createWriteStream("", { fd: output.fd, autoClose: false, emitClose: false }),
     );
+    await output.close();
+    output = undefined;
+    await fsp.rename(tempPath, destination);
+    tempCreated = false;
   } finally {
     await input?.close();
     await output?.close();
     await directory.close();
+    if (tempCreated) {
+      await fsp.rm(tempPath, { force: true }).catch(() => {});
+    }
   }
 }
