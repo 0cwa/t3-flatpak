@@ -1,6 +1,6 @@
 // Exercise the shipped reactor with deterministic API responses, not a live PR.
 import assert from "node:assert/strict";
-import { t, runPromise, prWatchDeliveryTest, option } from "./pr-watch-test-bindings.mjs";
+import { t, runPromise, prWatchDeliveryTest, prWatchDeliveryUsesPullRequest, option } from "./pr-watch-test-bindings.mjs";
 
 const now = new Date().toISOString();
 const initialWatch = () => ({
@@ -128,17 +128,19 @@ await runPromise(t.gen(function* () {
 
 }));
 const queued = { type: "queue_after_active" };
+const defaultPullRequest = { host: "github.com", repository: "test/repo", number: 1 };
 async function route(overrides = {}) {
   const { goalStatus = "active", active = true, runningTurn = true,
     supportsActiveSteering = true, interruptsTools = false, stopped = false,
     noticeKind = "monitor", source = "server", messageId = "message:pr-watch:test",
+    pullRequest = noticeKind === "monitor" ? defaultPullRequest : undefined,
     freshContext = false } = overrides;
   const activeRun = { id: "active-run", status: "running", providerThreadId: "provider-thread",
     activeAttemptId: "attempt", userMessageId: "active-message" };
   return runPromise(prWatchDeliveryTest({
     command: { threadId: "test-thread", messageId, createdBy: "agent", creationSource: source,
       text: "", attachments: [],
-      notification: { source: { kind: noticeKind } } },
+      notification: { source: { kind: noticeKind, ...(pullRequest != null ? { pullRequest } : {}) } } },
     projection: { runs: active ? [activeRun] : [],
       providerThreads: [{ id: "provider-thread", providerSessionId: "session", goal: { status: goalStatus } }],
       providerTurns: runningTurn ? [{ runAttemptId: "attempt", status: "running" }] : [],
@@ -153,10 +155,13 @@ async function route(overrides = {}) {
 
 assert.deepEqual(await route(), { type: "steer_active", targetRunId: "active-run" },
   "A PR-watch update must reach an active goal instead of waiting behind that goal forever");
+const monitorGuardCase = prWatchDeliveryUsesPullRequest
+  ? { pullRequest: null }
+  : { messageId: "message:other-monitor" };
 for (const settings of [
   { goalStatus: "complete" }, { active: false }, { runningTurn: false },
   { supportsActiveSteering: false }, { interruptsTools: true }, { stopped: true },
-  { freshContext: true }, { source: "provider" }, { messageId: "message:other-monitor" },
+  { freshContext: true }, { source: "provider" }, monitorGuardCase,
 ]) assert.deepEqual(await route(settings), queued, JSON.stringify(settings));
 assert.equal((await route({ noticeKind: "command", messageId: "command-complete" })).type, "steer_active");
 assert.deepEqual(await route({ noticeKind: "command", goalStatus: "complete" }), queued);

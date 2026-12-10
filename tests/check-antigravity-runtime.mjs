@@ -57,6 +57,7 @@ try {
   assert.notEqual(directories[0].runtimeTemp, directories[1].runtimeTemp);
   assert.deepEqual(await run(t.resolveAntigravityInstanceDirectories(stateDir, "Antigravity")), directories[0]);
   const profiles = [];
+  let usesProfileTempDirectory;
   for (const directory of directories) {
     assert.equal(path.dirname(directory.profile), path.join(stateDir, "providers", "antigravity"));
     assert.match(path.basename(directory.profile), /^[a-f0-9]{64}$/);
@@ -67,9 +68,21 @@ try {
       baseEnv, auth: personal,
     }));
     assert.equal(profile.geminiHome, directory.profile);
-    assert.equal(profile.tempDirectory, directory.runtimeTemp);
+    const hasTempDirectory = profile.tempDirectory !== undefined;
+    if (usesProfileTempDirectory === undefined) {
+      usesProfileTempDirectory = hasTempDirectory;
+    } else {
+      assert.equal(hasTempDirectory, usesProfileTempDirectory);
+    }
+    const modeLocations = [profile.geminiHome, profile.acpDirectory];
+    if (usesProfileTempDirectory) {
+      assert.equal(profile.tempDirectory, directory.runtimeTemp);
+      modeLocations.push(profile.tempDirectory);
+    } else {
+      assert.equal(profile.tempDirectory, undefined);
+    }
     assert.equal(profile.tokenPath, path.join(directory.profile, "antigravity-acp", "acp_token.json"));
-    for (const location of [profile.geminiHome, profile.acpDirectory, profile.tempDirectory]) {
+    for (const location of modeLocations) {
       assert.equal((await fs.stat(location)).mode & 0o777, 0o700);
     }
     const settings = JSON.parse(await fs.readFile(path.join(profile.acpDirectory, "settings.json"), "utf8"));
@@ -94,7 +107,8 @@ try {
   assert.equal(spawn.extendEnv, false, "Ambient credentials must not be merged back at spawn");
   for (const key of Object.keys(ambientCredentials)) assert.equal(spawn.env[key], undefined, key);
   assert.equal(spawn.env.GEMINI_HOME, profiles[0].geminiHome);
-  assert.equal(spawn.env.TMPDIR, profiles[0].tempDirectory);
+  const expectedTempDir = usesProfileTempDirectory ? profiles[0].tempDirectory : baseEnv.TMPDIR;
+  assert.equal(spawn.env.TMPDIR, expectedTempDir);
   assert.equal(spawn.env.AGY_ACP_FORCE_FILE_STORAGE, "1");
   // agy only disables self-updates when this is the literal string "true".
   assert.equal(spawn.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
@@ -102,9 +116,14 @@ try {
   assert.equal(spawn.env.BROWSER, profiles[0].browserCommand);
   assert.equal(spawn.env.SSL_CERT_FILE, profiles[0].caBundlePath);
   assert.equal(makeSpawn(profiles[1]).env.GEMINI_HOME, profiles[1].geminiHome);
-  assert.equal(makeSpawn(profiles[1]).env.TMPDIR, profiles[1].tempDirectory);
-  const turnTemp = path.join(profiles[0].tempDirectory, "turn");
-  assert.equal(makeSpawn(profiles[0], personal, { runtimeTempDirectory: turnTemp }).env.TMPDIR, turnTemp);
+  assert.equal(
+    makeSpawn(profiles[1]).env.TMPDIR,
+    usesProfileTempDirectory ? profiles[1].tempDirectory : baseEnv.TMPDIR,
+  );
+  if (usesProfileTempDirectory) {
+    const turnTemp = path.join(profiles[0].tempDirectory, "turn");
+    assert.equal(makeSpawn(profiles[0], personal, { runtimeTempDirectory: turnTemp }).env.TMPDIR, turnTemp);
+  }
   const apiAuth = { ...personal, authMethod: "gemini-api-key", apiKey: "synthetic-selected-key" };
   const apiSpawn = makeSpawn(profiles[0], apiAuth);
   assert.equal(apiSpawn.env.GEMINI_API_KEY, apiAuth.apiKey);
@@ -147,7 +166,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   assert.deepEqual(records[0].argv, spawn.args);
   assert.equal(records[0].cwd, project);
   assert.equal(records[0].env.GEMINI_HOME, profiles[0].geminiHome);
-  assert.equal(records[0].env.TMPDIR, profiles[0].tempDirectory);
+  assert.equal(records[0].env.TMPDIR, expectedTempDir);
   for (const key of Object.keys(ambientCredentials)) assert.equal(records[0].env[key], undefined, key);
   const requests = records.flatMap((record) => record.request ? [record.request] : []);
   const initialize = requests.find((request) => request.method === "initialize");

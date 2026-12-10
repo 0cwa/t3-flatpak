@@ -40,11 +40,125 @@ PATCHED_PREVIEW_SPAWN_PATTERN = re.compile(
     r'\t\t`--t3-browser-executable=\$\{input\.executable\}`,'
     r'\n\t\t"--headless=new",'
 )
+MINIFIED_PREVIEW_SPAWN_PATTERN = re.compile(
+    rf'(?P<spawner>{IDENTIFIER})\.spawn\((?P<command>{IDENTIFIER})\((?P<exec>{IDENTIFIER})\.executable,\s*'
+    r'\[(?P<quote>["\'`])--headless=new(?P=quote),'
+)
+PATCHED_MINIFIED_PREVIEW_SPAWN_PATTERN = re.compile(
+    rf'(?P<spawner>{IDENTIFIER})\.spawn\((?P<command>{IDENTIFIER})\('
+    r'(?P<q1>["\'`])/app/lib/t3-preview/launch\.mjs(?P=q1),\s*'
+    rf'\[`--t3-browser-executable=\$\{{(?P<exec>{IDENTIFIER})\.executable\}}`,\s*'
+    r'(?P<q2>["\'`])--headless=new(?P=q2),'
+)
 ACTIVE_PREVIEW_SPAWN_PATTERN = re.compile(
-    rf'(?:{PREVIEW_SPAWN_PATTERN.pattern})|(?:{PATCHED_PREVIEW_SPAWN_PATTERN.pattern})'
+    rf'(?:{IDENTIFIER}\.spawn\({IDENTIFIER}\({IDENTIFIER}\.executable,\s*\[\s*(["\'`])--headless=new\1,)'
+    rf'|(?:{IDENTIFIER}\.spawn\({IDENTIFIER}\((["\'`])/app/lib/t3-preview/launch\.mjs\2,\s*\[\s*'
+    rf'`--t3-browser-executable=\$\{{{IDENTIFIER}\.executable\}}`,\s*(["\'`])--headless=new\3,)'
+)
+MINIFIED_ADAPTER_IMPORT = (
+    'import{isolatedPlaywright as __t3PreviewIsolatedPlaywright,'
+    'stageUploads as __t3PreviewStageUploads,'
+    'saveDownload as __t3PreviewSaveDownload}from"/app/lib/t3-preview/adapter.mjs";'
+)
+MINIFIED_SERVER_CONTRACTS = (
+    (
+        MINIFIED_PREVIEW_SPAWN_PATTERN,
+        lambda match: (
+            f'{match["spawner"]}.spawn({match["command"]}("{HELPER}",'
+            f'[`--t3-browser-executable=${{{match["exec"]}.executable}}`,'
+            f'{match["quote"]}--headless=new{match["quote"]},'
+        ),
+    ),
+    (
+        re.compile(
+            rf'\bloadPlaywright=\(\)=>(?P<req>{IDENTIFIER})\((?P<quote>["\'`])playwright-core(?P=quote)\)'
+        ),
+        lambda match: (
+            f'loadPlaywright=()=>__t3PreviewIsolatedPlaywright('
+            f'{match["req"]}({match["quote"]}playwright-core{match["quote"]}))'
+        ),
+    ),
+    (
+        re.compile(
+            rf'\{{executable:(?P<exec>{IDENTIFIER}),env:(?P<env>{IDENTIFIER}),'
+            r'args:\[(?P<quote>["\'`])--disable-gpu(?P=quote),'
+        ),
+        lambda match: (
+            f'{{executable:"{HELPER}",env:{match["env"]},args:['
+            f'`--t3-browser-executable=${{{match["exec"]}}}`,'
+            f'{match["quote"]}--disable-gpu{match["quote"]},'
+        ),
+    ),
+    (
+        re.compile(
+            rf'\bsetInputFiles=async\((?P<page>{IDENTIFIER}),(?P<input>{IDENTIFIER})\)=>\{{'
+            rf'let (?P<loc>{IDENTIFIER})=targetLocator\((?P=page),(?P=input)\);'
+            r'return (?P=loc)!==null&&\(await (?P=loc)\.setInputFiles\(\[\.\.\.(?P=input)\.paths\],'
+        ),
+        lambda match: (
+            f'setInputFiles=async({match["page"]},{match["input"]})=>{{'
+            f'let {match["loc"]}=targetLocator({match["page"]},{match["input"]});'
+            f'return {match["loc"]}!==null&&(await {match["loc"]}.setInputFiles('
+            f'await __t3PreviewStageUploads({match["page"]},{match["input"]}.paths),'
+        ),
+    ),
+    (
+        re.compile(
+            rf'(?P<prefix>\b{IDENTIFIER}=async (?P<input>{IDENTIFIER})=>\{{'
+            rf'let (?P<tab>{IDENTIFIER})={IDENTIFIER}\.get\(tabKey\((?P=input)\.threadId,(?P=input)\.tabId\)\),'
+            rf'(?P<fc>{IDENTIFIER})=(?P=tab)\?\.fileChooser;'
+            r'return!(?P=tab)\|\|!(?P=fc)\|\|(?P=fc)\.id!==(?P=input)\.chooserId\|\|'
+            r'(?P=fc)\.offeredTo===null\|\|(?P=fc)\.offeredTo!==(?P=tab)\.control\.controller\?!1:'
+            r'\((?P=input)\.files\.length>0&&await (?P=fc)\.chooser\.setFiles\()'
+            r'(?P<arg>(?P=fc)\.chooser\.isMultiple\(\)\?\[\.\.\.(?P=input)\.files\]:(?P=input)\.files\.slice\(0,1\))\)'
+        ),
+        lambda match: (
+            f'{match["prefix"]}await __t3PreviewStageUploads({match["tab"]}.page,{match["arg"]}))'
+        ),
+    ),
+    (
+        re.compile(
+            rf'(?P<prefix>\b{IDENTIFIER}=async\((?P<tab>{IDENTIFIER}),(?P<input>{IDENTIFIER})\)=>\{{'
+            rf'let (?P<bad>{IDENTIFIER})=(?P=input)\.paths\.find\([^;]+\);'
+            r'if\((?P=bad)!==void 0\)throw new ServerBrowserOperationError\([^;]+\);'
+            r'if\(await setInputFiles\((?P=tab)\.page,(?P=input)\)\)return;'
+            rf'let (?P<fc>{IDENTIFIER})=(?P=tab)\.fileChooser;'
+            r'if\(!(?P=fc)\)throw new ServerBrowserOperationError\([^;]+\);'
+            r'if\((?P=input)\.paths\.length>1&&!(?P=fc)\.chooser\.isMultiple\(\)\)'
+            r'throw new ServerBrowserOperationError\([^;]+\);'
+            r'(?P=input)\.paths\.length>0&&await (?P=fc)\.chooser\.setFiles\()'
+            r'\[\.\.\.(?P=input)\.paths\],'
+        ),
+        lambda match: (
+            f'{match["prefix"]}await __t3PreviewStageUploads({match["tab"]}.page,{match["input"]}.paths),'
+        ),
+    ),
+    (
+        re.compile(
+            rf'(?P<prefix>\bsaveDownload=async\((?P<tab>{IDENTIFIER}),(?P<dl>{IDENTIFIER})\)=>\{{'
+            rf'\s*let (?P<id>{IDENTIFIER})=[^,]+,(?P<dest>{IDENTIFIER})=[^.]+\.join\(downloadDir\((?P=tab)\),(?P=id)\)'
+            r'[\s\S]{0,400}?await )(?P=dl)\.saveAs\((?P=dest)\)'
+        ),
+        lambda match: (
+            f'{match["prefix"]}__t3PreviewSaveDownload({match["dl"]},{match["dest"]})'
+        ),
+    ),
+    (
+        re.compile(
+            rf'(?P<prefix>globalThis\.__t3Recorder\.download\(\)\)\]\);if\(await )'
+            rf'(?P<dl>{IDENTIFIER})\.saveAs\((?P<dest>{IDENTIFIER})\),'
+        ),
+        lambda match: (
+            f'{match["prefix"]}__t3PreviewSaveDownload({match["dl"]},{match["dest"]}),'
+        ),
+    ),
 )
 ANDROID_DURATION_PATTERN = re.compile(
     r'const SCREENSHOT_TIMEOUT = (?P<seconds>seconds(?:\$\d+)?)\(20\);'
+)
+MINIFIED_ANDROID_DURATION_PATTERN = re.compile(
+    rf'\b(?P<screenshot>{IDENTIFIER})=(?P<seconds>{IDENTIFIER})\(20\),'
+    rf'(?P<shutdown>{IDENTIFIER})=(?P=seconds)\(45\),'
 )
 ANDROID_MISSING_SDK_BEFORE = (
     "Android SDK was not found. Install it with Android Studio or set ANDROID_HOME to your SDK directory."
@@ -74,6 +188,12 @@ ANDROID_NODE_ARGS_AFTER = '''const deviceHubNodeArgs = (entryPath, platform) => 
 	`data:text/javascript,${encodeURIComponent(WINDOWS_EMULATOR_PRELOAD)}`,
 	entryPath
 ] : platform === "linux" ? ["--import", "/app/lib/t3-android/device-hub.mjs", entryPath] : [entryPath];'''
+MINIFIED_ANDROID_NODE_ARGS_PATTERN = re.compile(
+    rf'\bdeviceHubNodeArgs=\((?P<entry>{IDENTIFIER}),(?P<platform>{IDENTIFIER})\)=>'
+    r'(?P=platform)===(?P<q1>["\'`])win32(?P=q1)\?\['
+    r'(?P<q2>["\'`])--import(?P=q2),(?P<preload>`[^`]*`|"[^"]*"|\'[^\']*\'),(?P=entry)\]:'
+    r'\[(?P=entry)\]'
+)
 ANDROID_SHUTDOWN_BEFORE = 'hubJson(request, HubActionResult, "shutdown")'
 # Expo's Android shutdown waits up to 30 seconds after the console command.
 ANDROID_SHUTDOWN_AFTER = 'hubJson(request, HubActionResult, "shutdown", device.platform === "android" ? seconds(45) : void 0)'
@@ -81,14 +201,24 @@ ANDROID_SHUTDOWN_AFTER = 'hubJson(request, HubActionResult, "shutdown", device.p
 
 def patch_android_device_operations(source):
     durations = syntax_matches(source, ANDROID_DURATION_PATTERN)
-    if len(durations) != 1:
+    minified_durations = [] if durations else syntax_matches(source, MINIFIED_ANDROID_DURATION_PATTERN)
+    if len(durations) == 1 and not minified_durations:
+        seconds_helper = durations[0]["seconds"]
+        minified_shutdown_var = None
+    elif not durations and len(minified_durations) == 1:
+        seconds_helper = minified_durations[0]["seconds"]
+        minified_screenshot_var = minified_durations[0]["screenshot"]
+        minified_shutdown_var = minified_durations[0]["shutdown"]
+        if len(syntax_matches(source, re.compile(rf'\.pipe\({IDENTIFIER}\({re.escape(minified_screenshot_var)}\)\)'))) != 1:
+            raise ValueError("Android device patch expected exactly one duration helper")
+    else:
         raise ValueError("Android device patch expected exactly one duration helper")
-    shutdown = ANDROID_SHUTDOWN_AFTER.replace("seconds(45)", durations[0]["seconds"] + "(45)")
+    shutdown = ANDROID_SHUTDOWN_AFTER.replace("seconds(45)", seconds_helper + "(45)")
     messages = (ANDROID_MISSING_SDK_BEFORE, ANDROID_MISSING_SDK_BEFORE_013)
-    message_pattern = re.compile(r'''(?P<quote>["'])(?P<message>''' + "|".join(
+    message_pattern = re.compile(r'''(?P<quote>["'`])(?P<message>''' + "|".join(
         re.escape(message) for message in messages
     ) + r''')(?P=quote)''')
-    # Keep the failure reason useful in both the original and 0.1.13 source.
+    # Keep the failure reason useful in both the original and 0.1.13+ source.
     message_matches = syntax_matches(source, message_pattern)
     if len(message_matches) != 1:
         raise ValueError("Android device patch expected exactly one missing-SDK reason")
@@ -99,28 +229,57 @@ def patch_android_device_operations(source):
 
     old_hub_sites = syntax_matches(source, re.compile(re.escape(ANDROID_HUB_SPAWN_BEFORE)))
     new_hub_sites = syntax_matches(source, re.compile(re.escape(ANDROID_NODE_ARGS_BEFORE)))
+    minified_hub_sites = (
+        [] if (old_hub_sites or new_hub_sites) else syntax_matches(source, MINIFIED_ANDROID_NODE_ARGS_PATTERN)
+    )
     if len(old_hub_sites) == 1 and not new_hub_sites:
         source = apply_contracts(source, ((ANDROID_HUB_SPAWN_BEFORE, ANDROID_HUB_SPAWN_AFTER),),
                                  "Android device patch expected exactly one reviewed hub spawn site")
     elif not old_hub_sites and len(new_hub_sites) == 1:
         source = apply_contracts(source, ((ANDROID_NODE_ARGS_BEFORE, ANDROID_NODE_ARGS_AFTER),),
                                  "Android device patch expected exactly one reviewed Node argument helper")
+    elif len(minified_hub_sites) == 1:
+        source = apply_pattern_contracts(
+            source,
+            ((
+                MINIFIED_ANDROID_NODE_ARGS_PATTERN,
+                lambda match: (
+                    f'deviceHubNodeArgs=({match["entry"]},{match["platform"]})=>'
+                    f'{match["platform"]}==={match["q1"]}win32{match["q1"]}?'
+                    f'[{match["q2"]}--import{match["q2"]},{match["preload"]},{match["entry"]}]:'
+                    f'{match["platform"]}==="linux"?'
+                    f'["--import","/app/lib/t3-android/device-hub.mjs",{match["entry"]}]:'
+                    f'[{match["entry"]}]'
+                ),
+            ),),
+            "Android device patch expected exactly one reviewed Node argument helper",
+        )
     else:
         raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
 
     old_shutdown_sites = syntax_matches(source, re.compile(re.escape(ANDROID_SHUTDOWN_BEFORE)))
-    if len(old_shutdown_sites) == 1:
+    if len(old_shutdown_sites) == 1 and minified_shutdown_var is None:
         source = apply_contracts(source, ((ANDROID_SHUTDOWN_BEFORE, shutdown),),
                                  "Android device patch expected exactly one reviewed shutdown site")
-    elif not old_shutdown_sites:
+    elif not old_shutdown_sites and minified_shutdown_var is None:
         # v0.1.13 moved the timeout into DeviceHubOperations and already uses
         # 45 seconds for Android shutdowns, so that behavior needs no rewrite.
         timeout = syntax_matches(
             source,
-            re.compile(r"const ANDROID_SHUTDOWN_TIMEOUT = " + re.escape(durations[0]["seconds"]) + r"\(45\);"),
+            re.compile(r"const ANDROID_SHUTDOWN_TIMEOUT = " + re.escape(seconds_helper) + r"\(45\);"),
         )
         use = syntax_matches(source, re.compile(r"ANDROID_SHUTDOWN_TIMEOUT\)\.pipe\(catch_\(\(cause\) => emulatorExited\("))
         if len(timeout) != 1 or len(use) != 1:
+            raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+    elif not old_shutdown_sites and minified_shutdown_var is not None:
+        use = syntax_matches(
+            source,
+            re.compile(
+                rf'postShutdown\([^)]*,{re.escape(minified_shutdown_var)}\)'
+                rf'\.pipe\({IDENTIFIER}\({IDENTIFIER}=>emulatorExited\('
+            ),
+        )
+        if len(use) != 1:
             raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
     else:
         raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
@@ -176,9 +335,67 @@ PR_WATCH_COMPLETION_REPLACEMENTS = (
 )
 
 
+MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
+    (
+        re.compile(
+            rf'(?P<owed>{IDENTIFIER})=!(?P<gateFailed>{IDENTIFIER})&&(?P<known>{IDENTIFIER})\.length>0\?'
+            rf'(?P<checks>{IDENTIFIER})\.filter\((?P<c1>{IDENTIFIER})=>(?P=c1)\.required!==!0&&'
+            rf'(?P<owedChecks>{IDENTIFIER})\.includes\((?P=c1)\.name\)\)\.map\((?P<c2>{IDENTIFIER})=>(?P=c2)\.name\):\[\],'
+            rf'(?P<settled>{IDENTIFIER})=(?P<failed>{IDENTIFIER})\.length===0&&(?P<awaiting>{IDENTIFIER})\.length===0&&'
+            rf'(?P=checks)\.every\((?P<c3>{IDENTIFIER})=>(?P=c3)\.status!==(?P<q1>["\'`])pending(?P=q1)\);'
+            rf'if\((?P=owedChecks)=(?P=owed),(?P<passedNow>{IDENTIFIER})&&\((?P=known)\.length===0\|\|(?P<newGate>{IDENTIFIER})\)\)'
+            r'(?P<passedBranch>[^;]+);'
+            rf'else if\((?P=settled)&&(?P=owed)\.length>0\)(?P<changes>{IDENTIFIER})\.push\(\{{'
+            r'kind:(?P<q2>["\'`])checks-passed(?P=q2),count:(?P=checks)\.length,required:!1\}\),(?P=owedChecks)=\[\];'
+        ),
+        lambda match: (
+            f'{match["settled"]}={match["owedChecks"]}.length>0&&{match["owedChecks"]}.every(__name=>{{'
+            f'let __matching={match["checks"]}.filter(__check=>__check.name===__name);'
+            f'return __matching.length>0&&__matching.every(__check=>'
+            f'__check.status!=="pending"&&__check.status!=="action-required")}});'
+            f'if({match["passedNow"]}&&({match["known"]}.length===0||{match["newGate"]}))'
+            f'{match["passedBranch"]};'
+            f'else if({match["passedNow"]}&&{match["settled"]})'
+            f'{match["changes"]}.push({{kind:"remaining-checks-finished",'
+            f'checks:{match["checks"]}.filter(__check=>'
+            f'{match["owedChecks"]}.includes(__check.name)||isFailedCheck(__check))}}),'
+            f'{match["owedChecks"]}=[];'
+        ),
+    ),
+    (
+        re.compile(
+            r'(?P<case>case(?P<q1>["\'`])checks-passed(?P=q1):return\[)'
+            rf'(?P<q2>["\'`])- All \$\{{(?P<chg>{IDENTIFIER})\.count\}} '
+            r'\$\{(?P=chg)\.required\?(?P<q3>["\'`])required (?P=q3):(?P<q4>["\'`])(?P=q4)\}'
+            r'\$\{(?P=chg)\.count===1\?(?P<q5>["\'`])check(?P=q5):(?P<q6>["\'`])checks(?P=q6)\} '
+            rf'passed\$\{{(?P<ctx>{IDENTIFIER})\.commit\}}\.(?P=q2)\]'
+        ),
+        lambda match: (
+            f'case"remaining-checks-finished":return['
+            f'`- Remaining checks finished${{{match["ctx"]}.commit}}. Required checks passed.`,'
+            f'...{match["chg"]}.checks.map(__check=>`  - ${{__check.name}}: ${{__check.status}}`)];'
+            f'{match["case"]}{match["q2"]}- All ${{{match["chg"]}.count}} '
+            f'${{{match["chg"]}.required?{match["q3"]}required {match["q3"]}:{match["q4"]}{match["q4"]}}}'
+            f'${{{match["chg"]}.count===1?{match["q5"]}check{match["q5"]}:{match["q6"]}checks{match["q6"]}}} '
+            f'passed${{{match["ctx"]}.commit}}.{match["q2"]}]'
+        ),
+    ),
+    (
+        re.compile(r'(?P<entry>(?P<q1>["\'`])checks-passed(?P=q1):(?P<q2>["\'`])checks passed(?P=q2),)'),
+        lambda match: f'"remaining-checks-finished":"remaining checks finished",{match["entry"]}',
+    ),
+)
+
+
 def patch_pr_watch_completion(source):
-    return apply_contracts(source, PR_WATCH_COMPLETION_REPLACEMENTS,
-                           "PR watch patch expected exactly one reviewed completion site")
+    if syntax_matches(source, re.compile(re.escape(PR_WATCH_COMPLETION_REPLACEMENTS[0][0]))):
+        return apply_contracts(source, PR_WATCH_COMPLETION_REPLACEMENTS,
+                               "PR watch patch expected exactly one reviewed completion site")
+    return apply_pattern_contracts(
+        source,
+        MINIFIED_PR_WATCH_COMPLETION_CONTRACTS,
+        "PR watch patch expected exactly one reviewed completion site",
+    )
 
 
 PR_WATCH_GOAL_BEFORE = (
@@ -200,28 +417,87 @@ PR_WATCH_GOAL_AFTER = (
 )
 PR_WATCH_GOAL_GATE_BEFORE = '(!commandNotice || providerThread.goal?.status === "active")'
 PR_WATCH_GOAL_GATE_AFTER = '(!goalNotice || providerThread.goal?.status === "active")'
+PR_WATCH_GOAL_UPSTREAM_PATTERN = re.compile(
+    rf'(?:const|let)\s+(?P<kind>{IDENTIFIER})=(?P<cmd>{IDENTIFIER})\.notification\?\.source\.kind,'
+    rf'(?P<goalNotice>{IDENTIFIER})=(?P=cmd)\.creationSource===(?P<q1>["\'`])server(?P=q1)&&'
+    r'\((?P=kind)===(?P<q2>["\'`])command(?P=q2)\|\|(?P=cmd)\.notification\?\.source\.kind==='
+    r'(?P<q3>["\'`])monitor(?P=q3)&&(?P=cmd)\.notification\.source\.pullRequest!==void 0\);'
+)
+PR_WATCH_GOAL_GATE_UPSTREAM_PATTERN = re.compile(
+    rf'\(!(?P<goalNotice>{IDENTIFIER})\|\|{IDENTIFIER}\.goal\?\.status===(?P<q>["\'`])active(?P=q)\)'
+)
 
 
 def patch_pr_watch_delivery(source):
-    return apply_contracts(source, (
-        (PR_WATCH_GOAL_BEFORE, PR_WATCH_GOAL_AFTER),
-        (PR_WATCH_GOAL_GATE_BEFORE, PR_WATCH_GOAL_GATE_AFTER),
-    ), "PR watch delivery patch expected exactly one reviewed routing site")
+    if syntax_matches(source, re.compile(re.escape(PR_WATCH_GOAL_BEFORE))):
+        return apply_contracts(source, (
+            (PR_WATCH_GOAL_BEFORE, PR_WATCH_GOAL_AFTER),
+            (PR_WATCH_GOAL_GATE_BEFORE, PR_WATCH_GOAL_GATE_AFTER),
+        ), "PR watch delivery patch expected exactly one reviewed routing site")
+    # Upstream v0.1.15 (#50303) routes monitor notifications with .pullRequest
+    # into active goals without a messageId rewrite. Verify the contract is intact.
+    goal_matches = syntax_matches(source, PR_WATCH_GOAL_UPSTREAM_PATTERN)
+    gate_matches = syntax_matches(source, PR_WATCH_GOAL_GATE_UPSTREAM_PATTERN)
+    if (
+        len(goal_matches) != 1
+        or len(gate_matches) != 1
+        or goal_matches[0]["goalNotice"] != gate_matches[0]["goalNotice"]
+    ):
+        raise ValueError("PR watch delivery patch expected exactly one reviewed routing site")
+    return source
+
+
+def _verify_minified_patched_server(source):
+    checks = (
+        re.compile(re.escape(MINIFIED_ADAPTER_IMPORT)),
+        PATCHED_MINIFIED_PREVIEW_SPAWN_PATTERN,
+        re.compile(rf'\bloadPlaywright=\(\)=>__t3PreviewIsolatedPlaywright\({IDENTIFIER}\((?P<q>["\'`])playwright-core(?P=q)\)\)'),
+        re.compile(rf'\{{executable:(?P<q1>["\'`]){re.escape(HELPER)}(?P=q1),env:{IDENTIFIER},args:\[`--t3-browser-executable=\$\{{{IDENTIFIER}\}}`,(?P<q2>["\'`])--disable-gpu(?P=q2),'),
+    )
+    for pattern in checks:
+        if len(syntax_matches(source, pattern)) != 1:
+            raise ValueError("Installed preview patch is incomplete")
+    if len(syntax_matches(source, re.compile(r'\bawait __t3PreviewStageUploads\('))) != 3:
+        raise ValueError("Installed preview patch is incomplete")
+    if len(syntax_matches(source, re.compile(r'\bawait __t3PreviewSaveDownload\('))) != 2:
+        raise ValueError("Installed preview patch is incomplete")
+    for forbidden in (
+        re.compile(r'\.setInputFiles\(\[\.\.\.'),
+        re.compile(r'\.chooser\.setFiles\((?!await __t3PreviewStageUploads\()'),
+        re.compile(r'\.saveAs\('),
+    ):
+        if syntax_matches(source, forbidden):
+            raise ValueError("Installed preview patch is incomplete")
 
 
 def patch_server(source):
-    matches = syntax_matches(source, PREVIEW_SPAWN_PATTERN)
-    if len(matches) != 1:
-        raise ValueError("Preview patch expected exactly one headless browser launch site")
-    match = matches[0]
-    replacement = (
-        f'spawner.spawn({match["command"]}("{HELPER}", [\n'
-        '\t\t`--t3-browser-executable=${input.executable}`,\n\t\t"--headless=new",'
-    )
-    source = source[:match.start()] + replacement + source[match.end():]
-    source = apply_contracts(source, REPLACEMENTS,
-                             "Preview patch expected exactly one launch/transfer site")
-    imports = 'import { isolatedPlaywright, stageUploads, saveDownload } from "/app/lib/t3-preview/adapter.mjs";\n'
+    unminified = syntax_matches(source, PREVIEW_SPAWN_PATTERN)
+    if len(unminified) == 1:
+        match = unminified[0]
+        replacement = (
+            f'spawner.spawn({match["command"]}("{HELPER}", [\n'
+            '\t\t`--t3-browser-executable=${input.executable}`,\n\t\t"--headless=new",'
+        )
+        source = source[:match.start()] + replacement + source[match.end():]
+        source = apply_contracts(source, REPLACEMENTS,
+                                 "Preview patch expected exactly one launch/transfer site")
+        imports = 'import { isolatedPlaywright, stageUploads, saveDownload } from "/app/lib/t3-preview/adapter.mjs";\n'
+    else:
+        minified = syntax_matches(source, MINIFIED_PREVIEW_SPAWN_PATTERN)
+        if len(minified) != 1:
+            raise ValueError("Preview patch expected exactly one headless browser launch site")
+        source = apply_pattern_contracts(
+            source, MINIFIED_SERVER_CONTRACTS,
+            "Preview patch expected exactly one launch/transfer site",
+        )
+        imports = MINIFIED_ADAPTER_IMPORT + "\n"
+        if source.startswith("#!"):
+            first, rest = source.split("\n", 1)
+            result = first + "\n" + imports + rest
+        else:
+            result = imports + source
+        _verify_minified_patched_server(result)
+        return result
     if source.startswith("#!"):
         first, rest = source.split("\n", 1)
         return first + "\n" + imports + rest
@@ -262,9 +538,9 @@ def read_archive_modules(filename):
 
 _WORD = re.compile(IDENTIFIER)
 _REGEX_PREFIX = frozenset((
-    None, "=", "(", "[", "{", ",", ";", ":", "!", "?", "&", "|", "+", "-",
-    "*", "%", "~", "<", ">", "return", "throw", "case", "yield", "typeof", "void",
-    "delete", "in", "of", "instanceof", "else", "do", "...",
+    None, "=", "(", "[", "{", "${", ",", ";", ":", "!", "?", "&", "|", "+", "-",
+    "*", "%", "~", "<", ">", "return", "throw", "case", "yield", "await", "default",
+    "typeof", "void", "delete", "in", "of", "instanceof", "else", "do", "...",
 ))
 
 
@@ -275,33 +551,36 @@ def _quoted_end(source, start, quote):
             index += 2
         elif source[index] == quote:
             return index + 1
-        elif quote == "`" and source.startswith("${", index):
-            index = _template_expression_end(source, index + 2)
         else:
             index += 1
     raise ValueError("Unterminated JavaScript literal while resolving module imports")
 
 
-def _template_expression_end(source, start):
-    depth = 1
-    previous = None
-    index = start
+def _scan_template_segment(source, start, template_stack, *, from_backtick):
+    """Scan a template literal segment from opening `` ` `` or closing `` } ``."""
+    index = start + 1
     while index < len(source):
-        kind, value, index = _next_js_token(source, index, previous)
-        if kind == "code":
-            depth += (value == "{") - (value == "}")
-            if depth == 0:
-                return index
-        previous = _token_context(kind, value, previous)
-    raise ValueError("Unterminated template expression while resolving module imports")
+        if source[index] == "\\":
+            index += 2
+        elif source[index] == "`":
+            kind = "static_template" if from_backtick else "template_tail"
+            return kind, source[start + 1:index], start, index + 1
+        elif source.startswith("${", index):
+            template_stack.append(1)
+            kind = "template_head" if from_backtick else "template_middle"
+            return kind, source[start + 1:index], start, index + 2
+        else:
+            index += 1
+    raise ValueError("Unterminated JavaScript literal while resolving module imports")
 
 
-def _next_js_token(source, index, previous):
+def _next_js_token(source, index, previous, template_stack):
     """Read enough JavaScript lexical structure to ignore non-code imports.
 
     This reads the bundler's literal ESM imports; it does not evaluate dynamic
-    expressions. Templates (including nested interpolations), comments, quoted
-    strings, and regular expressions cannot manufacture an import edge.
+    expressions. Template text segments, comments, quoted strings, and regular
+    expressions cannot manufacture an import edge, while expressions inside
+    ``${...}`` are tokenized normally via ``template_stack``.
     """
     while index < len(source):
         char = source[index]
@@ -318,11 +597,24 @@ def _next_js_token(source, index, previous):
         else:
             break
     if index == len(source):
-        return "end", "", index
+        if template_stack:
+            raise ValueError("Unterminated template expression while resolving module imports")
+        return "end", "", index, index
     char = source[index]
-    if char in "\"'`":
+    if char in "\"'":
         end = _quoted_end(source, index, char)
-        return ("template" if char == "`" else "string"), source[index + 1:end - 1], end
+        return "string", source[index + 1:end - 1], index, end
+    if char == "`":
+        return _scan_template_segment(source, index, template_stack, from_backtick=True)
+    if char == "}" and template_stack:
+        template_stack[-1] -= 1
+        if template_stack[-1] == 0:
+            template_stack.pop()
+            return _scan_template_segment(source, index, template_stack, from_backtick=False)
+        return "code", "}", index, index + 1
+    if char == "{" and template_stack:
+        template_stack[-1] += 1
+        return "code", "{", index, index + 1
     if char == "/" and previous in _REGEX_PREFIX:
         start = index
         index += 1
@@ -340,21 +632,23 @@ def _next_js_token(source, index, previous):
                 index += 1
                 while index < len(source) and source[index].isalpha():
                     index += 1
-                return "regex", source[start:index], index
+                return "regex", source[start:index], start, index
             elif char in "\r\n":
                 raise ValueError("Unsupported JavaScript regular expression while resolving imports")
             index += 1
         raise ValueError("Unterminated JavaScript regular expression")
     word = _WORD.match(source, index)
     if word:
-        return "code", word.group(), word.end()
+        return "code", word.group(), index, word.end()
     for operator in ("...", "++", "--", "?."):
         if source.startswith(operator, index):
-            return "code", operator, index + len(operator)
-    return "code", char, index + 1
+            return "code", operator, index, index + len(operator)
+    return "code", char, index, index + 1
 
 
 def _token_context(kind, value, previous):
+    if kind in ("template_head", "template_middle"):
+        return "${"
     if kind != "code" or (previous in (".", "?.") and _WORD.fullmatch(value)):
         return "<value>"
     return value
@@ -368,10 +662,10 @@ def _syntax_offsets(source, wanted):
     found = set()
     index = 0
     previous = None
+    template_stack = []
     while index <= last and index < len(source):
-        kind, value, index = _next_js_token(source, index, previous)
-        start = index - len(value) - (2 if kind == "string" else 0)
-        if kind in ("code", "string") and start in wanted:
+        kind, value, start, index = _next_js_token(source, index, previous, template_stack)
+        if kind in ("code", "string", "static_template", "template_head") and start in wanted:
             found.add(start)
         previous = _token_context(kind, value, previous)
     return found
@@ -393,17 +687,18 @@ def _contract_pattern(before):
     return re.compile(re.escape(before))
 
 
-def apply_contracts(source, replacements, error):
-    """Apply exact, unique code contracts together; ignore quoted lookalikes."""
-    groups = [(list(_contract_pattern(before).finditer(source)), after) for before, after in replacements]
+def apply_pattern_contracts(source, contracts, error):
+    """Apply unique regex code contracts together; ignore quoted lookalikes."""
+    groups = [(list(pattern.finditer(source)), replacer) for pattern, replacer in contracts]
     starts = _syntax_offsets(source, {
         _match_start(match) for matches, _ in groups for match in matches
     })
     edits = []
-    for matches, after in groups:
+    for matches, replacer in groups:
         matches = [match for match in matches if _match_start(match) in starts]
         if len(matches) != 1:
             raise ValueError(error)
+        after = replacer(matches[0]) if callable(replacer) else replacer
         edits.append((matches[0].start(), matches[0].end(), after))
     edits.sort(reverse=True)
     boundary = len(source)
@@ -415,6 +710,15 @@ def apply_contracts(source, replacements, error):
     return source
 
 
+def apply_contracts(source, replacements, error):
+    """Apply exact, unique code contracts together; ignore quoted lookalikes."""
+    return apply_pattern_contracts(
+        source,
+        [(_contract_pattern(before), after) for before, after in replacements],
+        error,
+    )
+
+
 def module_imports(source):
     """Return literal static, re-export, and dynamic ESM dependencies."""
     dependencies = set()
@@ -423,8 +727,9 @@ def module_imports(source):
     declaration = None
     candidate = None
     braces = 0
+    template_stack = []
     while index < len(source):
-        kind, value, index = _next_js_token(source, index, previous)
+        kind, value, _, index = _next_js_token(source, index, previous, template_stack)
         if declaration == "import":
             if kind == "string":
                 dependencies.add(value)
@@ -437,7 +742,7 @@ def module_imports(source):
             else:
                 declaration = None
         elif declaration == "dynamic":
-            candidate = value if kind == "string" else None
+            candidate = value if kind in ("string", "static_template") else None
             declaration = "dynamic-end" if candidate is not None else None
         elif declaration == "dynamic-end":
             if kind == "code" and value in (")", ","):
@@ -455,6 +760,8 @@ def module_imports(source):
                 declaration = "from"
             elif kind == "code" and value == ";":
                 declaration = None
+            elif kind == "code" and value in ("import", "export") and braces == 0 and previous not in (".", "?."):
+                declaration = value
         elif declaration == "from":
             if kind != "string":
                 raise ValueError("Expected a literal module specifier after from")
@@ -513,16 +820,35 @@ def _unique_module(modules, paths, anchors, label):
     return candidates[0]
 
 
+def _is_object_property_key(source, match):
+    before = match.start() - 1
+    while before >= 0 and source[before].isspace():
+        before -= 1
+    after = match.end()
+    while after < len(source) and source[after].isspace():
+        after += 1
+    return before >= 0 and source[before] in ("{", ",") and after < len(source) and source[after] == ":"
+
+
 def _check_browser_boundaries(modules, paths, server):
     # Matching the old sites must not silently accept a newly added, separate
     # Playwright loader or native headless launch in the same server graph.
-    for pattern, label in (
-        (re.compile(r'''(?P<quote>["'])(?:playwright|playwright-core|playwright-chromium)(?P=quote)'''), "Playwright dependency"),
-        (re.compile(r'''(?P<quote>["'])--headless(?:=[^"']*)?(?P=quote)'''), "native headless launch"),
-    ):
-        owners = [name for name in paths for _ in syntax_matches(modules[name], pattern)]
-        if owners != [server]:
-            raise ValueError(f"Expected exactly one reviewed {label} boundary in the live server")
+    playwright_pattern = re.compile(
+        r'''(?P<quote>["'`])(?:playwright|playwright-core|playwright-chromium)(?P=quote)'''
+    )
+    playwright_owners = [
+        name
+        for name in paths
+        for match in syntax_matches(modules[name], playwright_pattern)
+        if not _is_object_property_key(modules[name], match)
+    ]
+    if playwright_owners != [server]:
+        raise ValueError("Expected exactly one reviewed Playwright dependency boundary in the live server")
+
+    headless_pattern = re.compile(r'''(?P<quote>["'`])--headless(?:=[^"'`]*)?(?P=quote)''')
+    headless_owners = [name for name in paths for _ in syntax_matches(modules[name], headless_pattern)]
+    if headless_owners != [server]:
+        raise ValueError("Expected exactly one reviewed native headless launch boundary in the live server")
 
 
 def resolve_modules(modules):
@@ -530,8 +856,9 @@ def resolve_modules(modules):
     dependencies = {}
     active = active_module_paths(modules, _dependencies=dependencies)
     server = _unique_module(modules, active, (
-        re.compile(r"\bexport \{ (?:runServer|runServer\$\d+ as runServer) \};"),
-        "const loadPlaywright =", ACTIVE_PREVIEW_SPAWN_PATTERN,
+        re.compile(rf"\bexport\s*\{{(?:[^}}]*[,\s])?(?:runServer|{IDENTIFIER}\s+as\s+runServer)(?:[,\s][^}}]*)?\}}"),
+        re.compile(r"\bloadPlaywright\s*=\s*\(\)\s*=>"),
+        ACTIVE_PREVIEW_SPAWN_PATTERN,
     ), "preview server")
     server_source = modules[server]
     if syntax_matches(server_source, PATCHED_PREVIEW_SPAWN_PATTERN):
@@ -547,13 +874,16 @@ def resolve_modules(modules):
         for _, replacement in REPLACEMENTS:
             if len(syntax_matches(server_source, re.compile(re.escape(replacement)))) != 1:
                 raise ValueError("Installed preview patch is incomplete")
+    elif syntax_matches(server_source, PATCHED_MINIFIED_PREVIEW_SPAWN_PATTERN):
+        _verify_minified_patched_server(server_source)
     # A second runtime is also reachable through local CLI commands. Only the
     # runtime actually imported by the selected server can carry these patches.
     server_paths = active_module_paths(modules, server, _dependencies=dependencies)
     _check_browser_boundaries(modules, server_paths, server)
     runtime = _unique_module(modules, server_paths, (
-        "const noticeKind = command.notification?.source.kind;",
-        "const makeDeviceHubOperations =", "function evaluatePullRequestWatch(",
+        re.compile(rf"\b{IDENTIFIER}\s*=\s*{IDENTIFIER}\.notification\?\.source\.kind\b"),
+        re.compile(r"\bmakeDeviceHubOperations\s*="),
+        "function evaluatePullRequestWatch(",
     ), "PR watch / Android runtime")
     return {"server": server, "runtime": runtime, "active_paths": active, "sources": modules}
 
