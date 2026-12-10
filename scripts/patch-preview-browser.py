@@ -209,7 +209,7 @@ def patch_android_device_operations(source):
         seconds_helper = minified_durations[0]["seconds"]
         minified_screenshot_var = minified_durations[0]["screenshot"]
         minified_shutdown_var = minified_durations[0]["shutdown"]
-        if len(syntax_matches(source, re.compile(rf'\b_u\({re.escape(minified_screenshot_var)}\)'))) != 1:
+        if len(syntax_matches(source, re.compile(rf'\.pipe\({IDENTIFIER}\({re.escape(minified_screenshot_var)}\)\)'))) != 1:
             raise ValueError("Android device patch expected exactly one duration helper")
     else:
         raise ValueError("Android device patch expected exactly one duration helper")
@@ -538,53 +538,49 @@ def read_archive_modules(filename):
 
 _WORD = re.compile(IDENTIFIER)
 _REGEX_PREFIX = frozenset((
-    None, "=", "(", "[", "{", ",", ";", ":", "!", "?", "&", "|", "+", "-",
-    "*", "%", "~", "<", ">", "return", "throw", "case", "yield", "typeof", "void",
-    "delete", "in", "of", "instanceof", "else", "do", "...",
+    None, "=", "(", "[", "{", "${", ",", ";", ":", "!", "?", "&", "|", "+", "-",
+    "*", "%", "~", "<", ">", "return", "throw", "case", "yield", "await", "default",
+    "typeof", "void", "delete", "in", "of", "instanceof", "else", "do", "...",
 ))
 
 
-def _quoted_scan(source, start, quote):
+def _quoted_end(source, start, quote):
     index = start + 1
-    interpolated = False
     while index < len(source):
         if source[index] == "\\":
             index += 2
         elif source[index] == quote:
-            return index + 1, interpolated
-        elif quote == "`" and source.startswith("${", index):
-            interpolated = True
-            index = _template_expression_end(source, index + 2)
+            return index + 1
         else:
             index += 1
     raise ValueError("Unterminated JavaScript literal while resolving module imports")
 
 
-def _quoted_end(source, start, quote):
-    end, _ = _quoted_scan(source, start, quote)
-    return end
-
-
-def _template_expression_end(source, start):
-    depth = 1
-    previous = None
-    index = start
+def _scan_template_segment(source, start, template_stack, *, from_backtick):
+    """Scan a template literal segment from opening `` ` `` or closing `` } ``."""
+    index = start + 1
     while index < len(source):
-        kind, value, index = _next_js_token(source, index, previous)
-        if kind == "code":
-            depth += (value == "{") - (value == "}")
-            if depth == 0:
-                return index
-        previous = _token_context(kind, value, previous)
-    raise ValueError("Unterminated template expression while resolving module imports")
+        if source[index] == "\\":
+            index += 2
+        elif source[index] == "`":
+            kind = "static_template" if from_backtick else "template_tail"
+            return kind, source[start + 1:index], start, index + 1
+        elif source.startswith("${", index):
+            template_stack.append(1)
+            kind = "template_head" if from_backtick else "template_middle"
+            return kind, source[start + 1:index], start, index + 2
+        else:
+            index += 1
+    raise ValueError("Unterminated JavaScript literal while resolving module imports")
 
 
-def _next_js_token(source, index, previous):
+def _next_js_token(source, index, previous, template_stack):
     """Read enough JavaScript lexical structure to ignore non-code imports.
 
     This reads the bundler's literal ESM imports; it does not evaluate dynamic
-    expressions. Templates (including nested interpolations), comments, quoted
-    strings, and regular expressions cannot manufacture an import edge.
+    expressions. Template text segments, comments, quoted strings, and regular
+    expressions cannot manufacture an import edge, while expressions inside
+    ``${...}`` are tokenized normally via ``template_stack``.
     """
     while index < len(source):
         char = source[index]
@@ -601,15 +597,24 @@ def _next_js_token(source, index, previous):
         else:
             break
     if index == len(source):
-        return "end", "", index
+        if template_stack:
+            raise ValueError("Unterminated template expression while resolving module imports")
+        return "end", "", index, index
     char = source[index]
-    if char in "\"'`":
-        end, interpolated = _quoted_scan(source, index, char)
-        if char == "`":
-            kind = "template" if interpolated else "static_template"
-        else:
-            kind = "string"
-        return kind, source[index + 1:end - 1], end
+    if char in "\"'":
+        end = _quoted_end(source, index, char)
+        return "string", source[index + 1:end - 1], index, end
+    if char == "`":
+        return _scan_template_segment(source, index, template_stack, from_backtick=True)
+    if char == "}" and template_stack:
+        template_stack[-1] -= 1
+        if template_stack[-1] == 0:
+            template_stack.pop()
+            return _scan_template_segment(source, index, template_stack, from_backtick=False)
+        return "code", "}", index, index + 1
+    if char == "{" and template_stack:
+        template_stack[-1] += 1
+        return "code", "{", index, index + 1
     if char == "/" and previous in _REGEX_PREFIX:
         start = index
         index += 1
@@ -627,21 +632,23 @@ def _next_js_token(source, index, previous):
                 index += 1
                 while index < len(source) and source[index].isalpha():
                     index += 1
-                return "regex", source[start:index], index
+                return "regex", source[start:index], start, index
             elif char in "\r\n":
                 raise ValueError("Unsupported JavaScript regular expression while resolving imports")
             index += 1
         raise ValueError("Unterminated JavaScript regular expression")
     word = _WORD.match(source, index)
     if word:
-        return "code", word.group(), word.end()
+        return "code", word.group(), index, word.end()
     for operator in ("...", "++", "--", "?."):
         if source.startswith(operator, index):
-            return "code", operator, index + len(operator)
-    return "code", char, index + 1
+            return "code", operator, index, index + len(operator)
+    return "code", char, index, index + 1
 
 
 def _token_context(kind, value, previous):
+    if kind in ("template_head", "template_middle"):
+        return "${"
     if kind != "code" or (previous in (".", "?.") and _WORD.fullmatch(value)):
         return "<value>"
     return value
@@ -655,10 +662,10 @@ def _syntax_offsets(source, wanted):
     found = set()
     index = 0
     previous = None
+    template_stack = []
     while index <= last and index < len(source):
-        kind, value, index = _next_js_token(source, index, previous)
-        start = index - len(value) - (2 if kind in ("string", "static_template", "template") else 0)
-        if kind in ("code", "string", "static_template", "template") and start in wanted:
+        kind, value, start, index = _next_js_token(source, index, previous, template_stack)
+        if kind in ("code", "string", "static_template", "template_head") and start in wanted:
             found.add(start)
         previous = _token_context(kind, value, previous)
     return found
@@ -720,8 +727,9 @@ def module_imports(source):
     declaration = None
     candidate = None
     braces = 0
+    template_stack = []
     while index < len(source):
-        kind, value, index = _next_js_token(source, index, previous)
+        kind, value, _, index = _next_js_token(source, index, previous, template_stack)
         if declaration == "import":
             if kind == "string":
                 dependencies.add(value)
@@ -752,6 +760,8 @@ def module_imports(source):
                 declaration = "from"
             elif kind == "code" and value == ";":
                 declaration = None
+            elif kind == "code" and value in ("import", "export") and braces == 0 and previous not in (".", "?."):
+                declaration = value
         elif declaration == "from":
             if kind != "string":
                 raise ValueError("Expected a literal module specifier after from")
@@ -846,7 +856,7 @@ def resolve_modules(modules):
     dependencies = {}
     active = active_module_paths(modules, _dependencies=dependencies)
     server = _unique_module(modules, active, (
-        re.compile(rf"\bexport\s*\{{\s*(?:runServer|{IDENTIFIER}\s+as\s+runServer)\s*\}};"),
+        re.compile(rf"\bexport\s*\{{(?:[^}}]*[,\s])?(?:runServer|{IDENTIFIER}\s+as\s+runServer)(?:[,\s][^}}]*)?\}}"),
         re.compile(r"\bloadPlaywright\s*=\s*\(\)\s*=>"),
         ACTIVE_PREVIEW_SPAWN_PATTERN,
     ), "preview server")

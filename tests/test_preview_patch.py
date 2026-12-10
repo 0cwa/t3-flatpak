@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -119,7 +120,7 @@ def minified_integration_modules(suffix="abc123", symbol="E7"):
         'let n=yield*_.get(t.providerSessionId).pipe(H(()=>rl()));'
         'ec(n)&&!(yield*stopReachedRun(r,r.threadId,e.id))&&(E={type:`steer_active`,targetRunId:e.id})}}}'
         'const WX=Dp(20),KAe=Dp(45),makeDeviceHubOperations=e=>({'
-        'shot:()=>x.pipe(_u(WX)),'
+        'shot:()=>x.pipe(q2(WX)),'
         'shutdown:e=>postShutdown(`/api/devices/shutdown`,{platform:e.platform,id:e.id},KAe).pipe(fu(t=>emulatorExited(e.id)))'
         '});'
         'const deviceHubNodeArgs=(e,t)=>t===`win32`?[`--import`,`data:text/javascript,preload`,e]:[e];'
@@ -583,6 +584,7 @@ export function documentation() { return "from ./description.mjs"; }
             (server, "await t.saveAs(e)", "await t.otherSave(e)"),
             (runtime, "pullRequest!==void 0", "messageId!==void 0"),
             (runtime, "WX=Dp(20),KAe=Dp(45),", "WX=Dp(20),KAe=other(45),"),
+            (runtime, "shot:()=>x.pipe(q2(WX))", "shot:()=>x.pipe(q2(other))"),
             (runtime, "deviceHubNodeArgs=(e,t)=>t===`win32`?", "deviceHubNodeArgs=(e,t)=>t===`darwin`?"),
             (runtime, 'case`checks-passed`:return[', 'case`other`:return['),
         )
@@ -624,8 +626,64 @@ export function documentation() { return "from ./description.mjs"; }
             'import(`./binMain-DCWZigVN.mjs`);\n'
             'import(`./computed-${suffix}.mjs`);\n'
             'const s = `import("./ignored.mjs")`;\n'
+            'export { localSymbol }\n'
+            'import "./after-asi-export.mjs"\n'
+            'await /import\\("\\.\\/after-await\\.mjs"\\)/.test(x);\n'
+            'export default /import\\("\\.\\/after-default\\.mjs"\\)/;\n'
+            'const r = `${/import\\("\\.\\/in-template-regex\\.mjs"\\)/.test(x)}`;\n'
         )
-        self.assertEqual(PATCH.module_imports(source), {"./binMain-DCWZigVN.mjs"})
+        self.assertEqual(PATCH.module_imports(source), {
+            "./binMain-DCWZigVN.mjs",
+            "./after-asi-export.mjs",
+        })
+
+    def test_template_interpolations_are_tokenized_for_syntax_and_imports(self):
+        self.assertEqual(
+            PATCH.module_imports('const x = `${await import("./other.mjs")}`;'),
+            {"./other.mjs"},
+        )
+        modules, server, _ = integration_modules()
+        modules[PATCH.ENTRYPOINT] = 'const x = `${await import("./cli.mjs")}`;'
+        self.assertIn(PATCH.MODULE_ROOT + "cli.mjs", PATCH.active_module_paths(modules))
+
+        for expr in (
+            '`${require("playwright-core")}`',
+            '`${"--headless=new"}`',
+            '`outer ${`inner ${require("playwright-core")}`}`',
+            '`prefix ${ { ok: 1 } } ${require("playwright-core")} tail`',
+        ):
+            with self.subTest(expr=expr):
+                self.assertEqual(
+                    len(PATCH.syntax_matches(expr, re.compile(r'["\'](?:playwright-core|--headless=new)["\']'))),
+                    1,
+                )
+                changed = {
+                    **modules,
+                    server: modules[server] + '\nimport "./extra.mjs";',
+                    PATCH.MODULE_ROOT + "extra.mjs": f"const bad = {expr};",
+                }
+                with self.assertRaisesRegex(ValueError, "boundary in the live server"):
+                    PATCH.resolve_modules(changed)
+
+        ignored = '`const x = "--headless"` + `prefix ${ok} const x = "--headless"`'
+        self.assertEqual(
+            PATCH.syntax_matches(ignored, re.compile(r'["\']--headless["\']')),
+            [],
+        )
+        safe = {
+            **modules,
+            server: modules[server] + '\nimport "./safe.mjs";',
+            PATCH.MODULE_ROOT + "safe.mjs": f"const safe = {ignored};",
+        }
+        self.assertEqual(PATCH.resolve_modules(safe)["server"], server)
+
+    def test_resolve_modules_accepts_sibling_exports_around_run_server(self):
+        modules, server, _ = minified_integration_modules()
+        modules[server] = modules[server].replace(
+            "export{sTe as runServer};",
+            "export{helperA,sTe as runServer,helperB as exportedB};",
+        )
+        self.assertEqual(PATCH.resolve_modules(modules)["server"], server)
 
 
 if __name__ == "__main__":

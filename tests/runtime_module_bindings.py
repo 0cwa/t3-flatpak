@@ -68,7 +68,7 @@ def source_sections(source):
         yield marker[1], source[marker.end():end]
 
 
-IDENTIFIER = r"[A-Za-z0-9_$]+"
+IDENTIFIER = r"[A-Za-z_$][A-Za-z0-9_$]*"
 
 _MINIFIED_SINGLE_PATTERNS = {
     "mergeAll": (
@@ -77,19 +77,19 @@ _MINIFIED_SINGLE_PATTERNS = {
     ),
     "digestServices": (
         re.compile(
-            rf"var Digest=class extends\s*\(?/\*#__PURE__\*/\s*Service\(\)"
+            rf"var Digest=class extends\s*\(?/\*#__PURE__\*/\s*{IDENTIFIER}\(\)"
             rf"\((?P<q>[\"'`])effect/crypto/Digest(?P=q)\)\)?\{{\}};"
-            rf"const\s+(?P<sym>{IDENTIFIER})=/\*#__PURE__\*/\s*effect\(Digest,"
+            rf"const\s+(?P<sym>{IDENTIFIER})=/\*#__PURE__\*/\s*{IDENTIFIER}\(Digest,"
         ),
         "digest.js declaration for layerWebCrypto",
     ),
     "randomServices": (
-        re.compile(rf"(?P<sym>{IDENTIFIER})=/\*#__PURE__\*/\s*effect\(SecureRandom,"),
+        re.compile(rf"(?P<sym>{IDENTIFIER})=/\*#__PURE__\*/\s*{IDENTIFIER}\(SecureRandom,"),
         "SecureRandom.js declaration for layerWebCrypto",
     ),
     "SecureRandom": (
         re.compile(
-            rf"var (SecureRandom)=class extends\s*\(?/\*#__PURE__\*/\s*Service\(\)"
+            rf"var (SecureRandom)=class extends\s*\(?/\*#__PURE__\*/\s*{IDENTIFIER}\(\)"
             rf"\((?P<q>[\"'`])effect/crypto/SecureRandom(?P=q)\)\)?\{{\}}"
         ),
         "SecureRandom.js declaration for SecureRandom",
