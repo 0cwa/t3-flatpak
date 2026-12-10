@@ -67,6 +67,77 @@ def integration_modules(suffix="new", symbol="901"):
     return modules, server, runtime
 
 
+def minified_integration_modules(suffix="abc123", symbol="E7"):
+    """Compact v0.1.15-shaped minified fixtures with backtick strings and no section comments."""
+    server = PATCH.MODULE_ROOT + f"server-{suffix}.mjs"
+    runtime = PATCH.MODULE_ROOT + f"runtime-{suffix}.mjs"
+    package = PATCH.MODULE_ROOT + f"package-{suffix}.mjs"
+    bin_main = PATCH.MODULE_ROOT + f"binMain-{suffix}.mjs"
+    server_source = (
+        f'#!/usr/bin/env node\n'
+        f'import{{t as _9}}from"./package-{suffix}.mjs";'
+        f'import{{evaluatePullRequestWatch}}from"./runtime-{suffix}.mjs";'
+        f'var ServerBrowserContexts=class{{}};'
+        f'const F4e=r.createRequire(import.meta.url),loadPlaywright=()=>F4e(`playwright-core`);'
+        f'const setInputFiles=async(e,t)=>{{let n=targetLocator(e,t);return n!==null&&(await n.setInputFiles([...t.paths],{{timeout:t.timeoutMs??Oq}}),!0)}};'
+        f'const launchOptions=()=>({{executable:e,env:t,args:[`--disable-gpu`,`--force-device-scale-factor=2`]}});'
+        f'const saveDownload=async(e,t)=>{{let n=IS.randomUUID(),r=dS.join(downloadDir(e),n);'
+        f'try{{if(await t.failure())return;await nS.mkdir(downloadDir(e),{{recursive:!0,mode:448}}),await t.saveAs(r)}}finally{{}}}};'
+        f'const setChooserFiles=async e=>{{let t=h.get(tabKey(e.threadId,e.tabId)),n=t?.fileChooser;'
+        f'return!t||!n||n.id!==e.chooserId||n.offeredTo===null||n.offeredTo!==t.control.controller?!1:'
+        f'(e.files.length>0&&await n.chooser.setFiles(n.chooser.isMultiple()?[...e.files]:e.files.slice(0,1)),!0)}};'
+        f'const uploadFiles=async(e,t)=>{{let n=t.paths.find(e=>!dS.isAbsolute(e));'
+        f'if(n!==void 0)throw new ServerBrowserOperationError({{tag:`err`}});'
+        f'if(await setInputFiles(e.page,t))return;let r=e.fileChooser;'
+        f'if(!r)throw new ServerBrowserOperationError({{tag:`err`}});'
+        f'if(t.paths.length>1&&!r.chooser.isMultiple())throw new ServerBrowserOperationError({{tag:`err`}});'
+        f't.paths.length>0&&await r.chooser.setFiles([...t.paths],{{timeout:t.timeoutMs??Wq}}),closeFileChooser(e)}};'
+        f'const stopRecording=async n=>{{let[t]=await Promise.all([n.encoder.waitForEvent(`download`,{{timeout:5e3}}),'
+        f'n.encoder.evaluate(()=>globalThis.__t3Recorder.download())]);'
+        f'if(await t.saveAs(e),(await nS.stat(e)).size!==a)throw Error(`incomplete`);}};'
+        f'const render=e=>t.spawn({symbol}(e.executable,[`--headless=new`,`--disable-gpu`]));'
+        f'export{{sTe as runServer}};'
+    )
+    runtime_source = (
+        'function evaluatePullRequestWatch(){'
+        'let t=E.map(e=>e.name),n=u&&d.length===0?t:d,r=E.some(isFailedCheck),'
+        'a=t.some(e=>!n.includes(e)),'
+        'o=!r&&n.length>0?y.filter(e=>e.required!==!0&&f.includes(e.name)).map(e=>e.name):[],'
+        'h=b.length===0&&m.length===0&&y.every(e=>e.status!==`pending`);'
+        'if(f=o,ee&&(n.length===0||a))(!s||e.checksPending===!0&&h)&&i.push({kind:`checks-passed`,count:E.length,required:T.length>0}),f=[];'
+        'else if(h&&o.length>0)i.push({kind:`checks-passed`,count:y.length,required:!1}),f=[];'
+        'else if(r){}return i}'
+        'function format(e,t){switch(e.kind){'
+        'case`checks-passed`:return[`- All ${e.count} ${e.required?`required `:``}${e.count===1?`check`:`checks`} passed${t.commit}.`];'
+        '}}'
+        'const Px={"checks-passed":`checks passed`,};'
+        'function dispatch(r){'
+        'let de=r.notification?.source.kind,'
+        'fe=r.creationSource===`server`&&(de===`command`||r.notification?.source.kind===`monitor`&&r.notification.source.pullRequest!==void 0);'
+        'if(!ee&&r.steerFollowUpOfRunId===void 0&&!_s(r)&&(ue===void 0?de===`delegated_task`||fe:ue.taskIds.every(e=>d.subagents.find(t=>t.id===e)?.completionWake===`always`))){'
+        'if(e!==void 0&&n!==void 0&&t?.providerSessionId!=null&&(!fe||t.goal?.status===`active`)&&(i===void 0||!S_(i))){'
+        'let n=yield*_.get(t.providerSessionId).pipe(H(()=>rl()));'
+        'ec(n)&&!(yield*stopReachedRun(r,r.threadId,e.id))&&(E={type:`steer_active`,targetRunId:e.id})}}}'
+        'const WX=Dp(20),KAe=Dp(45),makeDeviceHubOperations=e=>({'
+        'shot:()=>x.pipe(_u(WX)),'
+        'shutdown:e=>postShutdown(`/api/devices/shutdown`,{platform:e.platform,id:e.id},KAe).pipe(fu(t=>emulatorExited(e.id)))'
+        '});'
+        'const deviceHubNodeArgs=(e,t)=>t===`win32`?[`--import`,`data:text/javascript,preload`,e]:[e];'
+        'const reason=n.root?null:`Android SDK was not found. Install it with Android Studio or set ANDROID_HOME to your SDK directory.`;'
+    )
+    modules = {
+        PATCH.ENTRYPOINT: f'async function loadCliMain(){{return import(`./binMain-{suffix}.mjs`)}}',
+        bin_main: f'import"./server-{suffix}.mjs";import"./local-cli-{suffix}.mjs";',
+        package: 'var e={name:`t3`,version:`0.1.15`,dependencies:{"playwright-core":`1.64.1`}};export{e as t};',
+        server: server_source,
+        runtime: runtime_source,
+        PATCH.MODULE_ROOT + f"local-cli-{suffix}.mjs": runtime_source,
+        PATCH.MODULE_ROOT + f"unused-server-{suffix}.mjs": server_source,
+        PATCH.MODULE_ROOT + f"unused-runtime-{suffix}.mjs": runtime_source,
+    }
+    return modules, server, runtime
+
+
 class PreviewPatchTests(unittest.TestCase):
     def test_android_hub_patch_rejects_moved_or_duplicated_sites(self):
         sites = (PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE)
@@ -475,6 +546,86 @@ export function documentation() { return "from ./description.mjs"; }
                     with self.assertRaises(ValueError):
                         PATCH.rewrite_desktop_name(archive)
                     self.assertEqual(archive.read_bytes(), bad_bytes)
+
+    def test_minified_v015_archive_patches_resolves_and_verifies_fail_closed(self):
+        modules, server, runtime = minified_integration_modules()
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            original = archive.read_bytes()
+            check = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/patch-preview-browser.py"), "--check", str(archive)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+            self.assertEqual(archive.read_bytes(), original)
+
+            PATCH.patch_archive(archive)
+            updated = PATCH.read_archive_modules(archive)
+            installed = PATCH.resolve_archive(archive)
+            self.assertEqual((installed["server"], installed["runtime"]), (server, runtime))
+            self.assertIn(PATCH.MINIFIED_ADAPTER_IMPORT, updated[server])
+            self.assertIn(f't.spawn(E7("{PATCH.HELPER}",[`--t3-browser-executable=${{e.executable}}`,`--headless=new`,', updated[server])
+            self.assertEqual(updated[server].count("__t3PreviewStageUploads("), 3)
+            self.assertEqual(updated[server].count("__t3PreviewSaveDownload("), 2)
+            self.assertNotIn(".saveAs(", updated[server])
+            self.assertIn("remaining-checks-finished", updated[runtime])
+            self.assertIn("pullRequest!==void 0", updated[runtime])
+            self.assertIn('t==="linux"?["--import","/app/lib/t3-android/device-hub.mjs",e]:[e]', updated[runtime])
+            self.assertIn(PATCH.ANDROID_MISSING_SDK_AFTER, updated[runtime])
+            for filename in modules.keys() - {server, runtime}:
+                self.assertEqual(updated[filename], modules[filename])
+
+    def test_minified_v015_rejects_broken_contracts_and_partial_patches(self):
+        modules, server, runtime = minified_integration_modules()
+        bad_cases = (
+            (server, "loadPlaywright=()=>F4e(`playwright-core`)", "loadPlaywright=()=>F4e(`other`)"),
+            (server, "await t.saveAs(e)", "await t.otherSave(e)"),
+            (runtime, "pullRequest!==void 0", "messageId!==void 0"),
+            (runtime, "WX=Dp(20),KAe=Dp(45),", "WX=Dp(20),KAe=other(45),"),
+            (runtime, "deviceHubNodeArgs=(e,t)=>t===`win32`?", "deviceHubNodeArgs=(e,t)=>t===`darwin`?"),
+            (runtime, 'case`checks-passed`:return[', 'case`other`:return['),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            for filename, before, after in bad_cases:
+                with self.subTest(before=before):
+                    changed = {**modules, filename: modules[filename].replace(before, after, 1)}
+                    write_archive(archive, changed)
+                    original = archive.read_bytes()
+                    with self.assertRaises(ValueError):
+                        PATCH.patch_archive(archive)
+                    self.assertEqual(archive.read_bytes(), original)
+
+            write_archive(archive, modules)
+            PATCH.patch_archive(archive)
+            patched_server = PATCH.read_archive_modules(archive)[server]
+            for revert in (
+                (PATCH.MINIFIED_ADAPTER_IMPORT, "/* " + PATCH.MINIFIED_ADAPTER_IMPORT + " */"),
+                ("await __t3PreviewSaveDownload(t,e)", "await t.saveAs(e)"),
+            ):
+                with self.subTest(revert=revert[0]):
+                    broken = {**modules, server: patched_server.replace(revert[0], revert[1], 1)}
+                    write_archive(archive, broken)
+                    with self.assertRaisesRegex(ValueError, "Installed preview patch is incomplete"):
+                        PATCH.resolve_archive(archive)
+
+            extra_loader = {
+                **modules,
+                server: modules[server] + '\nimport"./extra.mjs";',
+                PATCH.MODULE_ROOT + "extra.mjs": 'const extra = require("playwright");',
+            }
+            write_archive(archive, extra_loader)
+            with self.assertRaisesRegex(ValueError, "boundary in the live server"):
+                PATCH.patch_archive(archive)
+
+    def test_import_graph_follows_static_backtick_dynamic_imports_only(self):
+        source = (
+            'import(`./binMain-DCWZigVN.mjs`);\n'
+            'import(`./computed-${suffix}.mjs`);\n'
+            'const s = `import("./ignored.mjs")`;\n'
+        )
+        self.assertEqual(PATCH.module_imports(source), {"./binMain-DCWZigVN.mjs"})
 
 
 if __name__ == "__main__":
