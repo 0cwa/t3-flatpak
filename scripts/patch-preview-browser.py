@@ -209,8 +209,13 @@ def patch_android_device_operations(source):
         seconds_helper = minified_durations[0]["seconds"]
         minified_screenshot_var = minified_durations[0]["screenshot"]
         minified_shutdown_var = minified_durations[0]["shutdown"]
-        if len(syntax_matches(source, re.compile(rf'\.pipe\({IDENTIFIER}\({re.escape(minified_screenshot_var)}\)\)'))) != 1:
-            raise ValueError("Android device patch expected exactly one duration helper")
+        screenshot_timeout = re.compile(
+            rf',{IDENTIFIER}\({re.escape(minified_screenshot_var)}\),'
+            rf'{IDENTIFIER}\({IDENTIFIER}=>new {IDENTIFIER}\(\{{operation:'
+            r'''(?P<quote>["'`])screenshot(?P=quote),'''
+        )
+        if len(syntax_matches(source, screenshot_timeout)) != 1:
+            raise ValueError("Android device patch expected exactly one screenshot timeout use")
     else:
         raise ValueError("Android device patch expected exactly one duration helper")
     shutdown = ANDROID_SHUTDOWN_AFTER.replace("seconds(45)", seconds_helper + "(45)")

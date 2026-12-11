@@ -120,7 +120,8 @@ def minified_integration_modules(suffix="abc123", symbol="E7"):
         'let n=yield*_.get(t.providerSessionId).pipe(H(()=>rl()));'
         'ec(n)&&!(yield*stopReachedRun(r,r.threadId,e.id))&&(E={type:`steer_active`,targetRunId:e.id})}}}'
         'const WX=Dp(20),KAe=Dp(45),makeDeviceHubOperations=e=>({'
-        'shot:()=>x.pipe(q2(WX)),'
+        'shot:()=>x.pipe(J(Xe),J(e=>e.arrayBuffer),L(e=>new Uint8Array(e)),pl,q2(WX),'
+        'j(e=>new dn({operation:`screenshot`,reason:`hub_error`,cause:e}))),'
         'shutdown:e=>postShutdown(`/api/devices/shutdown`,{platform:e.platform,id:e.id},KAe).pipe(fu(t=>emulatorExited(e.id)))'
         '});'
         'const deviceHubNodeArgs=(e,t)=>t===`win32`?[`--import`,`data:text/javascript,preload`,e]:[e];'
@@ -584,7 +585,8 @@ export function documentation() { return "from ./description.mjs"; }
             (server, "await t.saveAs(e)", "await t.otherSave(e)"),
             (runtime, "pullRequest!==void 0", "messageId!==void 0"),
             (runtime, "WX=Dp(20),KAe=Dp(45),", "WX=Dp(20),KAe=other(45),"),
-            (runtime, "shot:()=>x.pipe(q2(WX))", "shot:()=>x.pipe(q2(other))"),
+            (runtime, "pl,q2(WX),", "pl,q2(other),"),
+            (runtime, "operation:`screenshot`", "operation:`other`"),
             (runtime, "deviceHubNodeArgs=(e,t)=>t===`win32`?", "deviceHubNodeArgs=(e,t)=>t===`darwin`?"),
             (runtime, 'case`checks-passed`:return[', 'case`other`:return['),
         )
