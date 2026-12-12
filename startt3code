@@ -32,7 +32,20 @@ if [[ -n "${ANDROID_HOME:-}" ]]; then
     fi
     export ANDROID_USER_HOME="${ANDROID_USER_HOME:-$android_data/user}"
     export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$ANDROID_USER_HOME/avd}"
-    mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+    mkdir -p "$android_data" "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+    # The emulator and adb share this token. The sandbox home is discarded on
+    # exit, but emulators can outlive T3 Code, so later runs need the same token.
+    # It must be a real file (adb ignores a symlink) and never an empty one (the
+    # emulator takes that as "no authentication").
+    console_token="$android_data/emulator-console-token"
+    home_token="$HOME/.emulator_console_auth_token"
+    if [[ ! -s "$console_token" ]]; then
+        (umask 077; od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$console_token")
+    fi
+    if [[ -s "$console_token" && ! -e "$home_token" && ! -L "$home_token" ]]; then
+        install -m 600 "$console_token" "$home_token"
+    fi
+    unset console_token home_token
     export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 fi
 if [[ -n "${JAVA_HOME:-}" ]]; then
