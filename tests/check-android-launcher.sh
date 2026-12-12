@@ -14,7 +14,10 @@ data_home="$app_data/$fixture_id"
 
 # Flatpak resets XDG variables on startup; set these in this disposable app
 # process before the launcher writes any state.
-export HOME="$data_home/home"
+# Like the sandbox's temporary home, HOME starts empty in each run.
+mkdir -p "$data_home"
+HOME="$(mktemp -d "$data_home/home.XXXXXX")"
+export HOME
 export XDG_DATA_HOME="$data_home"
 export XDG_CONFIG_HOME="$data_home/config"
 export XDG_CACHE_HOME="$data_home/cache"
@@ -67,11 +70,24 @@ expected_emulator_args='-gpu swangle'
 source /app/bin/startt3code
 assert_launcher_env
 
+# Emulators outlive the sandbox, so every run needs the same console token.
+token_file="$HOME/.emulator_console_auth_token"
+[[ -f "$token_file" && ! -L "$token_file" && -s "$token_file" ]]
+[[ "$(stat -c %a "$token_file")" == 600 ]]
+if [[ "$mode" == prepare ]]; then
+    cp "$token_file" "$data_home/first-run-token"
+else
+    cmp "$token_file" "$data_home/first-run-token"
+fi
+# A token the user already has is left alone.
+printf 'existing-token' > "$token_file"
+
 # Existing extras survive verbatim; the later explicit GPU option wins when
 # the hub tokenizes this value and appends it after its own `-gpu auto`.
 export EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS='-no-snapshot -gpu angle'
 expected_emulator_args='-gpu swangle -no-snapshot -gpu angle'
 source /app/bin/startt3code
+[[ "$(< "$token_file")" == existing-token ]]
 read -r -a effective_emulator_args <<< "$EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS"
 [[ "${effective_emulator_args[*]}" == '-gpu swangle -no-snapshot -gpu angle' ]]
 [[ "${effective_emulator_args[-1]}" == angle ]]
