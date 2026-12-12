@@ -61,7 +61,9 @@ class InstallProviderTest(unittest.TestCase):
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(str(launcher), result.stderr)
-        self.assertIn("managed mode", result.stderr)
+        self.assertIn("one-click updates in T3 Code", result.stderr)
+        self.assertIn(f"remove {launcher}", result.stderr)
+        self.assertNotIn("managed mode", result.stderr)
         self.assertFalse(self.marker.exists())
         self.assertEqual(launcher.read_text(), "legacy launcher\n")
 
@@ -114,8 +116,47 @@ class InstallProviderTest(unittest.TestCase):
                 result = self.run_installer(provider)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(str(launcher), result.stderr)
-                self.assertIn("managed mode", result.stderr)
+                self.assertIn("one-click updates in T3 Code", result.stderr)
+                self.assertNotIn("managed mode", result.stderr)
                 self.assertFalse(self.marker.exists())
+
+    def test_foreign_npm_bin_symlink_refuses_before_npm(self):
+        npm_codex = self.data / "npm-global" / "bin" / "codex"
+        npm_codex.symlink_to(self.home / ".local" / "bin" / "codex")
+        result = self.run_installer("codex")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(npm_codex), result.stderr)
+        self.assertIn(f"Remove {npm_codex}", result.stderr)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(npm_codex.readlink(), self.home / ".local" / "bin" / "codex")
+
+    def test_npm_bin_symlink_through_external_node_modules_link_refuses(self):
+        external = self.data / "providers" / "codex" / "old"
+        (external / "bin").mkdir(parents=True)
+        (external / "bin" / "codex").write_text("legacy codex\n")
+        pkg_link = self.data / "npm-global" / "lib" / "node_modules" / "@openai" / "codex"
+        pkg_link.parent.mkdir(parents=True)
+        pkg_link.symlink_to(external)
+        npm_codex = self.data / "npm-global" / "bin" / "codex"
+        npm_codex.symlink_to("../lib/node_modules/@openai/codex/bin/codex")
+        result = self.run_installer("codex")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(npm_codex), result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_valid_npm_bin_symlink_into_node_modules_runs(self):
+        target = (
+            self.data / "npm-global" / "lib" / "node_modules"
+            / "@openai" / "codex" / "bin" / "codex.js"
+        )
+        target.parent.mkdir(parents=True)
+        target.write_text("#!/usr/bin/env node\n")
+        target.chmod(0o755)
+        npm_codex = self.data / "npm-global" / "bin" / "codex"
+        npm_codex.symlink_to("../lib/node_modules/@openai/codex/bin/codex.js")
+        result = self.run_installer("codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("install -g @openai/codex@latest", self.marker.read_text())
 
     def test_pi_uses_ignore_scripts_and_opencode_installs(self):
         pi_result = self.run_installer("pi")

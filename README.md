@@ -265,12 +265,16 @@ and link an eligible billing account. Some billing plans require a prepaid
 balance, and usage beyond available credits can incur charges. Check model
 availability and billing in your Google account.
 
-For Codex, the helper stops if an app-private `~/.local/bin/codex` would take
-precedence over that npm install. T3 Code does not update existing/custom
-provider binaries through its managed updater. To receive Codex updates from
-T3 Code, deliberately select its managed installation in **Settings >
-Providers** and preserve the configuration and home directory you need when
-changing the provider instance.
+The helper stops if an app-private `~/.local/bin/<provider>` launcher would
+take precedence over the npm install, or if `$NPM_CONFIG_PREFIX/bin/<provider>`
+is a symlink pointing outside `$NPM_CONFIG_PREFIX/lib/node_modules/`. T3 Code
+enables one-click in-app updates for existing-mode provider CLIs installed in
+the Flatpak's npm prefix (as well as supported native updaters such as Claude
+Code's `~/.local/bin/claude`), but not for manually extracted binaries in other
+paths. To switch back to npm-installed updates for a provider, remove the
+shadowing `~/.local/bin/<provider>` launcher (and any foreign symlink at
+`$NPM_CONFIG_PREFIX/bin/<provider>`), clear any custom binary path in
+**Settings > Providers**, and rerun `t3code-install-provider <provider>`.
 
 Claude Code can also be installed with Anthropic's native installer, which
 T3 Code suggests during setup. Run it in a T3 Code terminal:
