@@ -5,6 +5,60 @@ import { pathToFileURL } from "node:url";
 
 // expo-device-hub 0.26.1 mounts this router for local Android devices.
 const middlewareHash = "fb5b14fb26f501b2dedd36a7c8d954e159b7188f4f4dd0bab22bf60f4d54dfdd";
+const serverIndexHash = "db714c503eca5f622d4f9f2c39e71c098f115b640fbe798b3f6b71c4d2b623e7";
+const emuAvdNameBlock = `  if (isEmulator) {
+    const named = await runAdbEmuAvdName(adb, serial);
+    if (named.error) {
+      return result({
+        serial,
+        isEmulator,
+        avdName,
+        properties
+      }, named.error);
+    }
+    avdName = parseEmuAvdName(named.value);
+  }`;
+const emuAvdNameFallback = `  if (isEmulator) {
+    const named = await runAdbEmuAvdName(adb, serial);
+    avdName = named.error ? null : parseEmuAvdName(named.value);
+    if (!avdName) {
+      const propAvdName = (properties["ro.boot.qemu.avd_name"] || properties["ro.kernel.qemu.avd_name"] || "").trim();
+      if (propAvdName) {
+        avdName = propAvdName;
+      } else if (named.error) {
+        return result({
+          serial,
+          isEmulator,
+          avdName,
+          properties
+        }, named.error);
+      }
+    }
+  }`;
+const emuKillFn = `async function runAdbEmuKill(adbPath2, serial) {
+  try {
+    await execFileAsync2(adbPath2, buildEmuKillArgs(serial));
+    return result(true);
+  } catch (error) {
+    return result(false, reportError(\`[android-utils] Failed to run \\\`adb -s \${serial} emu kill\\\`:\`, error));
+  }
+}`;
+const emuKillFallback = `async function runAdbEmuKill(adbPath2, serial) {
+  try {
+    const { stdout } = await execFileAsync2(adbPath2, buildEmuKillArgs(serial));
+    if (/^OK(?:[:\\s]|$)/m.test(stdout ?? "")) {
+      return result(true);
+    }
+  } catch {
+    // Fall through to ADB power-off when console auth or port access fails.
+  }
+  try {
+    await execFileAsync2(adbPath2, ["-s", serial, "shell", "reboot", "-p"]);
+    return result(true);
+  } catch (error) {
+    return result(false, reportError(\`[android-utils] Failed to run \\\`adb -s \${serial} emu kill\\\` or \\\`adb -s \${serial} shell reboot -p\\\`:\`, error));
+  }
+}`;
 const screenshotGate = `        // Capture has side effects, so the method gate runs before ensure() resolves or starts a device.
         if (url.pathname === "/api/screenshot" && req.method !== "POST") {
             return new Response("method not allowed", {
@@ -38,31 +92,58 @@ const screenshotRoute = `        // Take a still image without starting or waiti
             }
         }`;
 
+function patchMiddleware(result) {
+  const source = Buffer.from(result.source);
+  const hash = createHash("sha256").update(source).digest("hex");
+  if (hash !== middlewareHash) {
+    console.warn(`T3 Flatpak: Android screenshot compatibility patch skipped for an unreviewed device hub (${hash.slice(0, 12)}).`);
+    return result;
+  }
+  const text = source.toString();
+  if (!text.includes(screenshotGate)) {
+    console.warn("T3 Flatpak: Android screenshot compatibility patch skipped; expected gate missing.");
+    return result;
+  }
+  return {
+    ...result,
+    source: 'import { execBuffer } from "./exec.js";\n'
+      + text.replace(screenshotGate, screenshotRoute),
+  };
+}
+
+function patchServerIndex(result) {
+  const source = Buffer.from(result.source);
+  const hash = createHash("sha256").update(source).digest("hex");
+  if (hash !== serverIndexHash) {
+    console.warn(`T3 Flatpak: Android emulator ADB fallback patch skipped for an unreviewed device hub (${hash.slice(0, 12)}).`);
+    return result;
+  }
+  const text = source.toString();
+  if (!text.includes(emuAvdNameBlock) || !text.includes(emuKillFn)) {
+    console.warn("T3 Flatpak: Android emulator ADB fallback patch skipped; expected target missing.");
+    return result;
+  }
+  return {
+    ...result,
+    source: text
+      .replace(emuAvdNameBlock, emuAvdNameFallback)
+      .replace(emuKillFn, emuKillFallback),
+  };
+}
+
 export function patchDeviceHub(hubEntry) {
-  const path = new URL("../../vendor/serve-emu/dist/middleware.js", hubEntry);
-  if (!existsSync(path)) return;
-  const middleware = pathToFileURL(realpathSync(path)).href;
+  const middlewarePath = new URL("../../vendor/serve-emu/dist/middleware.js", hubEntry);
+  const serverIndexPath = new URL("./index.mjs", hubEntry);
+  const middleware = existsSync(middlewarePath) ? pathToFileURL(realpathSync(middlewarePath)).href : null;
+  const serverIndex = existsSync(serverIndexPath) ? pathToFileURL(realpathSync(serverIndexPath)).href : null;
+  if (!middleware && !serverIndex) return;
   registerHooks({
     load(url, context, nextLoad) {
       const result = nextLoad(url, context);
-      if (url !== middleware || result.format !== "module") return result;
-
-      const source = Buffer.from(result.source);
-      const hash = createHash("sha256").update(source).digest("hex");
-      if (hash !== middlewareHash) {
-        console.warn(`T3 Flatpak: Android screenshot compatibility patch skipped for an unreviewed device hub (${hash.slice(0, 12)}).`);
-        return result;
-      }
-      const text = source.toString();
-      if (!text.includes(screenshotGate)) {
-        console.warn("T3 Flatpak: Android screenshot compatibility patch skipped; expected gate missing.");
-        return result;
-      }
-      return {
-        ...result,
-        source: 'import { execBuffer } from "./exec.js";\n'
-          + text.replace(screenshotGate, screenshotRoute),
-      };
+      if (result.format !== "module") return result;
+      if (url === middleware) return patchMiddleware(result);
+      if (url === serverIndex) return patchServerIndex(result);
+      return result;
     },
   });
 }
