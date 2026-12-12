@@ -54,7 +54,21 @@ if [[ -x "$private_bin" ]]; then
   npm_destination="$(realpath -ms -- "$npm_bin")"
   if [[ ! -L "$private_bin" || "$private_destination" != "$npm_destination" ]]; then
     printf '%s updates would install to %s, but T3 Code selects %s first.\n' "$label" "$npm_bin" "$private_bin" >&2
-    printf 'This existing/custom provider does not receive T3 Code managed updates. In Settings > Providers, deliberately switch %s to managed mode to use T3 Code updates, preserving your configuration and home directory.\n' "$label" >&2
+    printf 'To use npm-installed %s (including one-click updates in T3 Code), remove %s and clear any custom binary path for %s in Settings > Providers, then rerun this command.\n' "$label" "$private_bin" "$label" >&2
+    exit 1
+  fi
+fi
+
+if [[ -L "$npm_bin" ]]; then
+  npm_link="$(readlink -- "$npm_bin" 2>/dev/null || true)"
+  if [[ "$npm_link" != /* ]]; then
+    npm_link="$(dirname -- "$npm_bin")/$npm_link"
+  fi
+  npm_target="$(realpath -m -- "$npm_link")"
+  npm_modules_dir="$(realpath -m -- "$NPM_CONFIG_PREFIX/lib/node_modules")"
+  if [[ "$npm_target" != "$npm_modules_dir/"* ]]; then
+    printf '%s is a symlink to %s (outside %s), which prevents npm from installing %s.\n' "$npm_bin" "$npm_target" "$npm_modules_dir" "$label" >&2
+    printf 'Remove %s and rerun this command.\n' "$npm_bin" >&2
     exit 1
   fi
 fi
