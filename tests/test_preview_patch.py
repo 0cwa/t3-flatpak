@@ -719,6 +719,15 @@ export function documentation() { return "from ./description.mjs"; }
                     self.assertEqual(lookup.returncode, 0, lookup.stdout + lookup.stderr)
                     self.assertEqual(lookup.stdout.strip(), PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION)
 
+                    # Installed CI runs lookup against an already-patched app.asar.
+                    PATCH.patch_archive(archive)
+                    patched_lookup = subprocess.run(
+                        [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(patched_lookup.returncode, 0, patched_lookup.stdout + patched_lookup.stderr)
+                    self.assertEqual(patched_lookup.stdout.strip(), PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION)
+
                     # A bumped upstream version fails --check before Flatpak build, while CLI lookup reports it.
                     bumped = {
                         **modules,

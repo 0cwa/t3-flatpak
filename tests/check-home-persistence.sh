@@ -31,7 +31,8 @@ printf '%s\n' 'dummy host Pi data; not a credential' > "$host_pi_canary"
 fixture_root=$(mktemp -d)
 fixture_name=$(basename -- "$fixture_root")
 fixture_id=".t3-flatpak-test-$fixture_name"
-git_key="t3flatpak.test${fixture_name//[^A-Za-z0-9]/}"
+git_section="t3flatpaktest${fixture_name//[^A-Za-z0-9]/}"
+git_key="${git_section}.value"
 app_root="$HOME/.var/app/$app"
 pi_backing="$app_root/.pi/agent/$fixture_id"
 
@@ -43,7 +44,7 @@ cleanup() {
     done
     rm -rf -- "$pi_backing" "$app_root/.claude/$fixture_id-claude-config" "$app_root/data/npm-global/$fixture_id"
     if [[ -f "$app_root/config/git/config" ]] && command -v git >/dev/null 2>&1; then
-        git config --file "$app_root/config/git/config" --unset "$git_key" 2>/dev/null || true
+        git config --file "$app_root/config/git/config" --remove-section "$git_section" 2>/dev/null || true
     fi
     rm -rf -- "$fixture_root"
 }
@@ -61,12 +62,14 @@ flatpak run --user --command=bash "$app" -ec '
     git_key=$4
     shift 4
     persist_dirs=("$@")
+    set --
 
     if test -r "$host_pi_canary"; then
         echo "Host Pi canary is readable inside the sandbox" >&2
         exit 1
     fi
 
+    unset CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL ANDROID_HOME ANDROID_SDK_ROOT ANDROID_USER_HOME ANDROID_AVD_HOME HISTFILE
     zypak-wrapper() { :; }
     source /app/bin/startt3code
 
@@ -117,6 +120,12 @@ if [[ -e "$HOME/.pi/agent/$fixture_id" ]]; then
     exit 1
 fi
 test "$(stat -c '%a' "$pi_backing/auth.json")" = 600
+test -f "$app_root/.claude/$fixture_id-claude-config/claude.json"
+test -f "$app_root/data/npm-global/$fixture_id/marker.txt"
+test -f "$app_root/config/git/config"
+if command -v git >/dev/null 2>&1; then
+    test "$(git config --file "$app_root/config/git/config" --get "$git_key")" = "git-value-$fixture_name"
+fi
 test ! -e "$HOME/$fixture_id-control"
 test ! -e "$app_root/$fixture_id-control"
 
@@ -130,6 +139,7 @@ flatpak run --user --command=bash "$app" -ec '
     git_key=$4
     shift 4
     persist_dirs=("$@")
+    set --
 
     if test -r "$host_pi_canary"; then
         echo "Host Pi canary is readable after restarting the sandbox" >&2
@@ -140,6 +150,7 @@ flatpak run --user --command=bash "$app" -ec '
         exit 1
     fi
 
+    unset CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL ANDROID_HOME ANDROID_SDK_ROOT ANDROID_USER_HOME ANDROID_AVD_HOME HISTFILE
     zypak-wrapper() { :; }
     source /app/bin/startt3code
 
