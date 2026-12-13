@@ -84,18 +84,28 @@ requires Python 3.9 or newer and Flatpak with `flatpak info --file-access`.
 
 ```bash
 ./scripts/t3-flatpak-ctl status
+./scripts/t3-flatpak-ctl doctor
 ./scripts/t3-flatpak-ctl check-path "$HOME/Dev/my-project"
 ./scripts/t3-flatpak-ctl plan project "$HOME/Dev/my-project"
 ./scripts/t3-flatpak-ctl plan extension my-tools com.t3tools.t3code.Tools.Example
 ```
 
 The default inspection scope is the user installation. Use `--system`
-before `status` or `check-path` to inspect the default system installation.
+before `status`, `doctor`, or `check-path` to inspect the default system
+installation.
 `status --json` reports the same fields as the text view without override
 environment values. It shows the app manifest, global and per-app overrides,
 Flatpak's installed permission defaults, and readable running instances
 separately. An instance can still be on an older build or have different
 permissions due to its launch options.
+
+`doctor` (and `doctor --json`) runs read-only, offline checks against the
+installed app, effective permissions, running instances, and a short probe
+inside a fresh sandbox (required `--persist` directories, broken or shadowed
+provider binaries, sandbox `ssh-auth` reachability when enabled, GitHub
+SSH/HTTPS remote mismatches under `~/.t3/projects`, stale running builds, and
+`statev2.sqlite` disk usage). It exits `0` when there are no errors (including
+warnings and info notes) and `1` when any error is found.
 
 `check-path` prints Flatpak's file-access estimate for the requested and
 resolved paths when they differ. A running process or a portal grant can

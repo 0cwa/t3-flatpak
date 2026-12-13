@@ -15,6 +15,200 @@ APP = "com.t3tools.t3code"
 TOOLS = f"{APP}.Tools"
 HOST_PORTAL = "org.freedesktop.Flatpak"
 CONTEXT_KEYS = ("shared", "sockets", "devices", "filesystems", "persistent")
+REQUIRED_PERSISTENT_DIRS = (
+    ".t3",
+    ".pi",
+    ".gemini",
+    ".codex",
+    ".claude",
+    ".ssh",
+    ".local/bin",
+)
+SANDBOX_PROBE_TIMEOUT = 15
+
+SANDBOX_PROBE = r"""
+import errno
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+
+
+def is_github_ssh_url(url):
+    text = url.strip()
+    lower = text.lower()
+    if lower.startswith("git@github.com:"):
+        return True
+    if lower.startswith("ssh://"):
+        rest = lower[len("ssh://"):]
+        authority = rest.split("/", 1)[0]
+        host_port = authority.rsplit("@", 1)[-1]
+        host = host_port.split(":", 1)[0]
+        return host == "github.com"
+    return False
+
+
+def scan_bin_dir(directory, label):
+    broken = []
+    valid_files = {}
+    if not directory.is_dir():
+        return broken, valid_files
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return broken, valid_files
+    for name in names:
+        entry = os.path.join(directory, name)
+        if os.path.islink(entry):
+            try:
+                st = os.stat(entry)
+            except OSError as exc:
+                reason = "circular" if exc.errno == errno.ELOOP else "broken"
+                broken.append({"dir": label, "name": name, "reason": reason})
+                continue
+            if stat.S_ISREG(st.st_mode) and os.access(entry, os.X_OK):
+                valid_files[name] = os.path.realpath(entry)
+        else:
+            try:
+                st = os.stat(entry)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and os.access(entry, os.X_OK):
+                valid_files[name] = os.path.realpath(entry)
+    return broken, valid_files
+
+
+def main():
+    check_ssh = len(sys.argv) > 1 and sys.argv[1] == "1"
+    env = {**os.environ, "LC_ALL": "C"}
+    if os.path.isdir("/app/bin"):
+        path_parts = env.get("PATH", "").split(os.pathsep) if env.get("PATH") else []
+        if "/app/bin" not in path_parts:
+            env["PATH"] = os.pathsep.join(["/app/bin", *path_parts])
+
+    home = Path.home()
+    xdg_data_home = Path(os.environ.get("XDG_DATA_HOME") or (home / ".local" / "share"))
+    npm_prefix = xdg_data_home / "npm-global"
+
+    local_bin = home / ".local" / "bin"
+    flatpak_id = os.environ.get("FLATPAK_ID")
+    scan_local = True
+    if flatpak_id:
+        persisted_local_bin = home / ".var" / "app" / flatpak_id / ".local" / "bin"
+        try:
+            scan_local = os.path.samefile(local_bin, persisted_local_bin)
+        except OSError:
+            scan_local = False
+
+    if scan_local:
+        local_broken, local_files = scan_bin_dir(local_bin, "~/.local/bin")
+    else:
+        local_broken, local_files = [], {}
+    npm_broken, npm_files = scan_bin_dir(npm_prefix / "bin", "npm-global/bin")
+
+    shadowed = []
+    for name in sorted(set(local_files) & set(npm_files)):
+        local_real = local_files[name]
+        npm_real = npm_files[name]
+        if local_real == npm_real:
+            continue
+        try:
+            if os.path.samefile(local_real, npm_real):
+                continue
+        except OSError:
+            pass
+        shadowed.append(name)
+
+    ssh_returncode = None
+    if check_ssh:
+        try:
+            proc = subprocess.run(
+                ["ssh-add", "-l"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=env,
+                timeout=5,
+            )
+            ssh_returncode = proc.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            ssh_returncode = -1
+
+    gh_protocol = None
+    try:
+        gh_proc = subprocess.run(
+            ["gh", "config", "get", "git_protocol"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=5,
+        )
+        if gh_proc.returncode == 0:
+            value = gh_proc.stdout.strip().lower()
+            if value:
+                gh_protocol = value
+    except (OSError, subprocess.TimeoutExpired):
+        gh_protocol = None
+
+    github_ssh_repos = []
+    projects_dir = home / ".t3" / "projects"
+    if projects_dir.is_dir():
+        try:
+            children = sorted(projects_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            children = []
+        for child in children:
+            if not child.is_dir() or not (child / ".git").exists():
+                continue
+            try:
+                git_proc = subprocess.run(
+                    ["git", "-C", str(child), "remote", "get-url", "origin"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    timeout=5,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if git_proc.returncode == 0 and is_github_ssh_url(git_proc.stdout):
+                github_ssh_repos.append(child.name)
+
+    db_path = home / ".t3" / "userdata" / "statev2.sqlite"
+    state_db = {"exists": False, "size_bytes": 0, "free_bytes": None}
+    try:
+        if db_path.is_file():
+            size_bytes = db_path.stat().st_size
+            free_bytes = None
+            try:
+                vfs = os.statvfs(db_path.parent)
+                free_bytes = vfs.f_bavail * vfs.f_frsize
+            except OSError:
+                pass
+            state_db = {
+                "exists": True,
+                "size_bytes": size_bytes,
+                "free_bytes": free_bytes,
+            }
+    except OSError:
+        pass
+
+    print(json.dumps({
+        "broken_links": local_broken + npm_broken,
+        "shadowed": shadowed,
+        "ssh_returncode": ssh_returncode,
+        "gh_protocol": gh_protocol,
+        "github_ssh_repos": github_ssh_repos,
+        "state_db": state_db,
+    }))
+
+
+if __name__ == "__main__":
+    main()
+"""
 
 
 class ControllerError(Exception):
@@ -222,6 +416,307 @@ def plan(scope, args, arch, metadata):
     print("Preview only. Restart T3 Code after applying the command.")
 
 
+def format_bytes(size):
+    value = float(size)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024 or unit == "TiB":
+            return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{int(size)} B"
+
+
+def make_check(check_id, level, message, fix=None):
+    return {
+        "id": check_id,
+        "level": level,
+        "message": message,
+        "fix": fix,
+    }
+
+
+def run_sandbox_probe(scope, check_ssh):
+    try:
+        result = subprocess.run(
+            [
+                "flatpak",
+                "run",
+                scope,
+                "--command=python3",
+                APP,
+                "-c",
+                SANDBOX_PROBE,
+                "1" if check_ssh else "0",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "LC_ALL": "C"},
+            timeout=SANDBOX_PROBE_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"Sandbox probe timed out after {SANDBOX_PROBE_TIMEOUT}s"
+    except OSError:
+        return None, "Could not launch flatpak sandbox probe"
+    if result.returncode != 0:
+        return None, f"Sandbox probe exited with status {result.returncode}"
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None, "Sandbox probe returned invalid JSON"
+    if not isinstance(data, dict):
+        return None, "Sandbox probe returned unexpected output"
+    return data, None
+
+
+def check_persistent_dirs(scope, status_data):
+    configured = {
+        entry.rstrip("/")
+        for entry in status_data["next_launch_defaults"].get("persistent", [])
+    }
+    missing = [name for name in REQUIRED_PERSISTENT_DIRS if name not in configured]
+    if missing:
+        flags = " ".join(f"--persist={name}" for name in missing)
+        return make_check(
+            "persistent_dirs",
+            "error",
+            f"Missing required persistent directories: {', '.join(missing)}",
+            f"Update T3 Code or run: flatpak override {scope} {flags} {APP} (then restart T3 Code).",
+        )
+    return make_check(
+        "persistent_dirs",
+        "ok",
+        f"All {len(REQUIRED_PERSISTENT_DIRS)} required persistent directories are configured",
+    )
+
+
+def check_running_build_stale(status_data):
+    stale_ids = [
+        inst["id"]
+        for inst in status_data["running_instances"]
+        if inst.get("restart_for_installed_build") is True
+    ]
+    if stale_ids:
+        return make_check(
+            "running_build_stale",
+            "warning",
+            f"Running T3 Code instance(s) are on an older build (instance IDs: {', '.join(stale_ids)})",
+            "Restart T3 Code to use the installed Flatpak build.",
+        )
+    return make_check(
+        "running_build_stale",
+        "ok",
+        "No running T3 Code instances need a restart for the installed build",
+    )
+
+
+def doctor(scope):
+    installation = scope[2:]
+    try:
+        ref, arch, metadata = deployed(scope)
+    except (ControllerError, OSError, UnicodeError):
+        checks = [
+            make_check(
+                "app_and_probe",
+                "error",
+                f"{APP} is not installed or readable in the {installation} Flatpak installation",
+                f"Install {APP} in the {installation} installation or retry with --user / --system.",
+            )
+        ]
+        return {
+            "ok": False,
+            "installation": installation,
+            "ref": None,
+            "checks": checks,
+        }
+
+    try:
+        status_data = status(scope, ref, arch, metadata)
+    except (ControllerError, OSError, UnicodeError):
+        checks = [
+            make_check(
+                "app_and_probe",
+                "error",
+                f"Could not inspect {APP} permissions or running instances in the {installation} installation",
+                f"Verify the {installation} Flatpak installation with `flatpak info {scope} {APP}` and retry.",
+            )
+        ]
+        return {
+            "ok": False,
+            "installation": installation,
+            "ref": ref,
+            "checks": checks,
+        }
+
+    sockets = status_data["next_launch_defaults"].get("sockets", [])
+    check_ssh = "ssh-auth" in sockets
+    probe_data, probe_error = run_sandbox_probe(scope, check_ssh)
+
+    if probe_error is not None:
+        checks = [
+            make_check(
+                "app_and_probe",
+                "error",
+                probe_error,
+                f"Verify the {installation} Flatpak runtime and {APP} installation, then retry.",
+            ),
+            check_persistent_dirs(scope, status_data),
+            check_running_build_stale(status_data),
+        ]
+        return {
+            "ok": False,
+            "installation": installation,
+            "ref": ref,
+            "checks": checks,
+        }
+
+    checks = [
+        make_check(
+            "app_and_probe",
+            "ok",
+            f"Installed ({installation}): {ref} and sandbox probe succeeded",
+        ),
+        check_persistent_dirs(scope, status_data),
+    ]
+
+    broken_links = probe_data.get("broken_links") or []
+    if broken_links:
+        formatted = ", ".join(
+            f"{item['dir']}/{item['name']} ({item['reason']})"
+            for item in broken_links
+        )
+        checks.append(make_check(
+            "provider_broken_links",
+            "error",
+            f"Broken or circular symlinks found: {formatted}",
+            "Remove the broken symlink(s) and reinstall the affected provider CLI.",
+        ))
+    else:
+        checks.append(make_check(
+            "provider_broken_links",
+            "ok",
+            "No broken or circular symlinks in ~/.local/bin or npm-global/bin",
+        ))
+
+    shadowed = probe_data.get("shadowed") or []
+    if shadowed:
+        checks.append(make_check(
+            "provider_shadowed",
+            "warning",
+            f"Different copies exist in both ~/.local/bin and npm-global/bin: {', '.join(shadowed)}",
+            "Remove the duplicate in ~/.local/bin or npm-global/bin so only one copy is on PATH.",
+        ))
+    else:
+        checks.append(make_check(
+            "provider_shadowed",
+            "ok",
+            "No shadowed binaries between ~/.local/bin and npm-global/bin",
+        ))
+
+    if not check_ssh:
+        checks.append(make_check(
+            "ssh_agent",
+            "info",
+            "Optional ssh-auth socket is not enabled",
+        ))
+    else:
+        ssh_rc = probe_data.get("ssh_returncode")
+        if ssh_rc == 0:
+            checks.append(make_check(
+                "ssh_agent",
+                "ok",
+                "SSH agent is reachable inside the sandbox (keys loaded)",
+            ))
+        elif ssh_rc == 1:
+            checks.append(make_check(
+                "ssh_agent",
+                "ok",
+                "SSH agent is reachable inside the sandbox (no keys loaded)",
+            ))
+        elif ssh_rc == 2:
+            checks.append(make_check(
+                "ssh_agent",
+                "warning",
+                "ssh-auth is enabled, but the SSH agent is unreachable inside the sandbox",
+                "Start your host SSH agent before launching T3 Code, or disable ssh-auth if unused.",
+            ))
+        else:
+            checks.append(make_check(
+                "ssh_agent",
+                "warning",
+                "ssh-auth is enabled, but ssh-add -l failed inside the sandbox",
+                "Check your host SSH agent and ssh-add inside the sandbox.",
+            ))
+
+    gh_protocol = probe_data.get("gh_protocol")
+    github_ssh_repos = probe_data.get("github_ssh_repos") or []
+    if gh_protocol == "https" and github_ssh_repos:
+        checks.append(make_check(
+            "github_remote_protocol",
+            "warning",
+            f"gh is configured for https, so GitHub SSH origin remotes may fail for: {', '.join(github_ssh_repos)}",
+            'Run git config --global url."https://github.com/".insteadOf "git@github.com:" and --add "ssh://git@github.com/" inside the sandbox, or switch those remotes to HTTPS.',
+        ))
+    else:
+        checks.append(make_check(
+            "github_remote_protocol",
+            "ok",
+            "No GitHub SSH/HTTPS protocol mismatch detected in ~/.t3/projects",
+        ))
+
+    checks.append(check_running_build_stale(status_data))
+
+    state_db = probe_data.get("state_db") or {}
+    if not state_db.get("exists"):
+        checks.append(make_check(
+            "state_db_size",
+            "info",
+            "~/.t3/userdata/statev2.sqlite does not exist yet",
+        ))
+    else:
+        size_bytes = state_db.get("size_bytes", 0)
+        free_bytes = state_db.get("free_bytes")
+        if free_bytes is not None and size_bytes > free_bytes:
+            checks.append(make_check(
+                "state_db_size",
+                "warning",
+                f"~/.t3/userdata/statev2.sqlite is {format_bytes(size_bytes)}, exceeding available disk space ({format_bytes(free_bytes)})",
+                f"Free disk space on the filesystem backing ~/.var/app/{APP}.",
+            ))
+        elif free_bytes is not None:
+            checks.append(make_check(
+                "state_db_size",
+                "info",
+                f"~/.t3/userdata/statev2.sqlite is {format_bytes(size_bytes)} ({format_bytes(free_bytes)} free)",
+            ))
+        else:
+            checks.append(make_check(
+                "state_db_size",
+                "info",
+                f"~/.t3/userdata/statev2.sqlite is {format_bytes(size_bytes)}",
+            ))
+
+    return {
+        "ok": not any(item["level"] == "error" for item in checks),
+        "installation": installation,
+        "ref": ref,
+        "checks": checks,
+    }
+
+
+def print_doctor(report):
+    labels = {
+        "ok": "OK",
+        "info": "INFO",
+        "warning": "WARN",
+        "error": "ERROR",
+    }
+    for item in report["checks"]:
+        tag = labels.get(item["level"], item["level"].upper())
+        print(f"[{tag}] {item['id']}: {item['message']}")
+        if item["fix"]:
+            print(f"  Fix: {item['fix']}")
+
+
 def main(argv=None, *, flatpak_info=Path("/.flatpak-info")):
     parser = argparse.ArgumentParser(description=__doc__)
     scope = parser.add_mutually_exclusive_group()
@@ -230,6 +725,7 @@ def main(argv=None, *, flatpak_info=Path("/.flatpak-info")):
     parser.set_defaults(scope="--user")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status").add_argument("--json", action="store_true")
+    commands.add_parser("doctor").add_argument("--json", action="store_true")
     commands.add_parser("check-path").add_argument("path", type=Path)
     plans = commands.add_parser("plan", help="preview a command without applying it")
     kinds = plans.add_subparsers(dest="kind", required=True)
@@ -247,6 +743,15 @@ def main(argv=None, *, flatpak_info=Path("/.flatpak-info")):
     try:
         if flatpak_info.is_file():
             raise ControllerError("run this controller in a host terminal outside Flatpak")
+        if args.command == "doctor":
+            report = doctor(args.scope)
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                print_doctor(report)
+            if not report["ok"]:
+                raise SystemExit(1)
+            return
         ref, arch, metadata = deployed(args.scope)
         if args.command == "status":
             data = status(args.scope, ref, arch, metadata)
