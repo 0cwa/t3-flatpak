@@ -101,6 +101,6 @@ flatpak run --user --command=sh "$app" -ec '
         echo "Agent access leaked into a default run" >&2
         exit 1
     fi'
-bash "$(dirname -- "${BASH_SOURCE[0]}")/check-pi-persistence.sh" "$app"
+bash "$(dirname -- "${BASH_SOURCE[0]}")/check-home-persistence.sh" "$app"
 bash "$(dirname -- "${BASH_SOURCE[0]}")/check-antigravity-persistence.sh" "$app"
-printf '%s\n' 'Default confinement, Pi and Antigravity persistence, and opt-in SSH-agent signing checks passed.'
+printf '%s\n' 'Default confinement, home and Antigravity persistence, and opt-in SSH-agent signing checks passed.'

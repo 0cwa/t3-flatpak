@@ -166,7 +166,7 @@ def check_installed_permissions(permissions_path):
         for entry in context.get("persistent", "").split(";")
         if entry
     }
-    for required in (".ssh", ".pi", ".gemini", ".local/bin"):
+    for required in (".t3", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin"):
         if required not in persistent:
             errors.append(f"missing required persistent directory: {required}")
 

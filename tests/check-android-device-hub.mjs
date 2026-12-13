@@ -8,8 +8,9 @@ import { pathToFileURL } from "node:url";
 const hub = pathToFileURL(process.argv[2]);
 const routerModule = new URL("../../vendor/serve-emu/dist/middleware.js", hub);
 const serverIndexModule = new URL("./index.mjs", hub);
+let patchDeviceHub = null;
 if (process.env.T3_TEST_APPLY_ANDROID_HUB_PATCH === "1") {
-  const { patchDeviceHub } = await import("../android/device-hub.mjs");
+  ({ patchDeviceHub } = await import("../android/device-hub.mjs"));
   patchDeviceHub(hub);
 }
 process.env.EXPO_DEVICE_HUB_BASE_PATH = "";
@@ -216,6 +217,41 @@ process.exit(1);
     "Normal OK emu kill must not invoke reboot -p",
   );
   console.log("Android emulator ADB naming and shutdown fallbacks passed.");
+
+  if (patchDeviceHub) {
+    const captureWarnings = (fn) => {
+      const warnings = [];
+      const originalWarn = console.warn;
+      console.warn = (...args) => warnings.push(args.join(" "));
+      try {
+        fn();
+      } finally {
+        console.warn = originalWarn;
+      }
+      return warnings;
+    };
+
+    const missingHubEntry = pathToFileURL(join(scratch, "missing-hub", "dist", "server", "cli.mjs"));
+    const bothMissing = captureWarnings(() => patchDeviceHub(missingHubEntry));
+    assert.equal(bothMissing.length, 2, "Missing both hub targets must warn once per target");
+    assert.ok(bothMissing.some((line) => line.includes("middleware.js")), "Expected missing middleware warning");
+    assert.ok(bothMissing.some((line) => line.includes("index.mjs")), "Expected missing server index warning");
+
+    const onlyIndexDir = join(scratch, "only-index-hub", "dist", "server");
+    await mkdir(onlyIndexDir, { recursive: true });
+    await writeFile(join(onlyIndexDir, "index.mjs"), "");
+    const missingMiddleware = captureWarnings(() => patchDeviceHub(pathToFileURL(join(onlyIndexDir, "cli.mjs"))));
+    assert.equal(missingMiddleware.length, 1, "Missing only middleware must warn once");
+    assert.ok(missingMiddleware[0].includes("middleware.js"));
+
+    const onlyMiddlewareRoot = join(scratch, "only-middleware-hub");
+    await mkdir(join(onlyMiddlewareRoot, "vendor", "serve-emu", "dist"), { recursive: true });
+    await writeFile(join(onlyMiddlewareRoot, "vendor", "serve-emu", "dist", "middleware.js"), "");
+    const missingIndex = captureWarnings(() => patchDeviceHub(pathToFileURL(join(onlyMiddlewareRoot, "dist", "server", "cli.mjs"))));
+    assert.equal(missingIndex.length, 1, "Missing only server index must warn once");
+    assert.ok(missingIndex[0].includes("index.mjs"));
+    console.log("Android device hub missing-target warning checks passed.");
+  }
 } finally {
   await router.stopAll();
   await shutdownAndroid();

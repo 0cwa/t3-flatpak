@@ -136,6 +136,12 @@ export function patchDeviceHub(hubEntry) {
   const serverIndexPath = new URL("./index.mjs", hubEntry);
   const middleware = existsSync(middlewarePath) ? pathToFileURL(realpathSync(middlewarePath)).href : null;
   const serverIndex = existsSync(serverIndexPath) ? pathToFileURL(realpathSync(serverIndexPath)).href : null;
+  if (!middleware) {
+    console.warn(`T3 Flatpak: Android screenshot compatibility patch skipped; expected target missing (${middlewarePath.pathname}).`);
+  }
+  if (!serverIndex) {
+    console.warn(`T3 Flatpak: Android emulator ADB fallback patch skipped; expected target missing (${serverIndexPath.pathname}).`);
+  }
   if (!middleware && !serverIndex) return;
   registerHooks({
     load(url, context, nextLoad) {

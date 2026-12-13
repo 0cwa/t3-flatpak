@@ -122,9 +122,16 @@ android_fixture_owned=1
 run_android_launcher_check prepare
 run_android_launcher_check verify
 
+repo_root=$(cd -- "$tests_dir/.." && pwd)
+app_location=$(flatpak info --user --show-location "$app")
+hub_version=$(python3 "$repo_root/scripts/patch-preview-browser.py" \
+    --print-expo-device-hub-version \
+    "$app_location/files/bin/t3code/resources/app.asar")
+[[ "$hub_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.+-]+)?$ ]]
+
 # The device hub is downloaded on demand by T3, not included in the bundle.
-# Pin the tested release and exercise its real resolver inside the installed app.
-npm install --prefix "$test_root/hub" --ignore-scripts --no-save --no-audit --no-fund expo-device-hub@0.26.1
+# Exercise the exact release pinned by the installed app inside the sandbox.
+npm install --prefix "$test_root/hub" --ignore-scripts --no-save --no-audit --no-fund "expo-device-hub@${hub_version}"
 hub_encoder="$test_root/hub/node_modules/expo-device-hub/vendor/serve-emu/dist/h264-encoder.js"
 test -f "$hub_encoder"
 flatpak run --user --unset-env=SERVE_EMU_FFMPEG --filesystem="$tests_dir:ro" --filesystem="$test_root:ro" \
@@ -132,7 +139,6 @@ flatpak run --user --unset-env=SERVE_EMU_FFMPEG --filesystem="$tests_dir:ro" --f
     --env="T3_ENCODER_HUB_MODULE=$hub_encoder" --command=bash "$app" \
     "$tests_dir/check-android-launcher.sh" verify "$android_fixture_id"
 
-repo_root=$(cd -- "$tests_dir/.." && pwd)
 hub_entry="$test_root/hub/node_modules/expo-device-hub/dist/server/cli.mjs"
 test -f "$hub_entry"
 mkdir -p -- "$test_root/hub-scratch"
