@@ -176,6 +176,319 @@ class ControllerTest(unittest.TestCase):
         self.assertNotIn("/master", output)
         self.run_ctl("plan", "extension", "tools", "org.example.Unrelated", succeeds=False)
 
+    def _set_doctor_permissions(self, *, persistent=None, sockets=()):
+        if persistent is None:
+            persistent = ctl.REQUIRED_PERSISTENT_DIRS
+        lines = ["[Context]"]
+        if persistent:
+            lines.append("persistent=" + ";".join(persistent) + ";")
+        if sockets:
+            lines.append("sockets=" + ";".join(sockets) + ";")
+        lines.append("[Environment]\nAPI_TOKEN=never-print-this\n")
+        self.responses[f"info --user --show-permissions {REF}"] = "\n".join(lines) + "\n"
+
+    def _clear_running_instances(self):
+        self.responses["ps --columns=instance:f,application:f"] = ""
+
+    def _base_probe_data(self, **overrides):
+        data = {
+            "broken_links": [],
+            "shadowed": [],
+            "ssh_returncode": None,
+            "gh_protocol": "https",
+            "github_ssh_repos": [],
+            "state_db": {
+                "exists": True,
+                "size_bytes": 10 * 1024 * 1024,
+                "free_bytes": 500 * 1024 * 1024,
+            },
+        }
+        data.update(overrides)
+        return data
+
+    def _checks_by_id(self, report):
+        return {item["id"]: item for item in report["checks"]}
+
+    def _run_probe_script(self, sandbox_home, xdg_data_home, bin_dir, *, check_ssh=False, extra_env=None):
+        env = {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "HOME": str(sandbox_home),
+            "XDG_DATA_HOME": str(xdg_data_home),
+            "XDG_CONFIG_HOME": str(sandbox_home / ".config"),
+            "LC_ALL": "C",
+        }
+        if extra_env:
+            env.update(extra_env)
+        proc = subprocess.run(
+            [sys.executable, "-c", ctl.SANDBOX_PROBE, "1" if check_ssh else "0"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        return json.loads(proc.stdout), proc.stdout
+
+    def test_doctor_all_ok_and_json_contract(self):
+        self._set_doctor_permissions(sockets=("wayland",))
+        self._clear_running_instances()
+        with mock.patch.object(ctl, "run_sandbox_probe", return_value=(self._base_probe_data(), None)) as probe:
+            result = self.run_ctl("doctor", "--json", succeeds=True)
+        probe.assert_called_once_with("--user", False)
+        self.assertNotIn("API_TOKEN", result.stdout)
+        self.assertNotIn("never-print-this", result.stdout)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["installation"], "user")
+        self.assertEqual(report["ref"], REF)
+        checks = self._checks_by_id(report)
+        self.assertEqual(
+            set(checks),
+            {
+                "app_and_probe",
+                "persistent_dirs",
+                "provider_broken_links",
+                "provider_shadowed",
+                "ssh_agent",
+                "github_remote_protocol",
+                "running_build_stale",
+                "state_db_size",
+            },
+        )
+        for item in report["checks"]:
+            self.assertEqual(set(item), {"id", "level", "message", "fix"})
+            self.assertIn(item["level"], {"ok", "info", "warning", "error"})
+        self.assertEqual(checks["app_and_probe"]["level"], "ok")
+        self.assertEqual(checks["persistent_dirs"]["level"], "ok")
+        self.assertEqual(checks["provider_broken_links"]["level"], "ok")
+        self.assertEqual(checks["provider_shadowed"]["level"], "ok")
+        self.assertEqual(checks["ssh_agent"]["level"], "info")
+        self.assertEqual(checks["github_remote_protocol"]["level"], "ok")
+        self.assertEqual(checks["running_build_stale"]["level"], "ok")
+        self.assertEqual(checks["state_db_size"]["level"], "info")
+        self.assertNotIn("VACUUM", result.stdout.upper())
+
+    def test_doctor_warnings_exit_zero_and_human_output(self):
+        self._set_doctor_permissions(sockets=("wayland", "ssh-auth"))
+        probe_data = self._base_probe_data(
+            shadowed=["claude"],
+            ssh_returncode=2,
+            gh_protocol="https",
+            github_ssh_repos=["my-app"],
+            state_db={"exists": True, "size_bytes": 500, "free_bytes": 100},
+        )
+        with mock.patch.object(ctl, "run_sandbox_probe", return_value=(probe_data, None)) as probe:
+            json_res = self.run_ctl("doctor", "--json", succeeds=True)
+            human_res = self.run_ctl("doctor", succeeds=True)
+        self.assertEqual(probe.call_args_list[0].args, ("--user", True))
+        report = json.loads(json_res.stdout)
+        self.assertTrue(report["ok"])
+        checks = self._checks_by_id(report)
+        self.assertEqual(checks["provider_shadowed"]["level"], "warning")
+        self.assertIn("claude", checks["provider_shadowed"]["message"])
+        self.assertEqual(checks["ssh_agent"]["level"], "warning")
+        self.assertEqual(checks["github_remote_protocol"]["level"], "warning")
+        self.assertIn("may fail", checks["github_remote_protocol"]["message"])
+        self.assertIn("my-app", checks["github_remote_protocol"]["message"])
+        self.assertIn("insteadOf", checks["github_remote_protocol"]["fix"])
+        self.assertEqual(checks["running_build_stale"]["level"], "warning")
+        self.assertEqual(checks["state_db_size"]["level"], "warning")
+        self.assertNotIn("VACUUM", json_res.stdout.upper())
+        self.assertNotIn("VACUUM", human_res.stdout.upper())
+        self.assertIn("[WARN] provider_shadowed:", human_res.stdout)
+        self.assertIn("  Fix:", human_res.stdout)
+
+    def test_doctor_errors_exit_one(self):
+        self._set_doctor_permissions(persistent=(".t3", ".ssh"))
+        self._clear_running_instances()
+        probe_data = self._base_probe_data(
+            broken_links=[{"dir": "~/.local/bin", "name": "codex", "reason": "broken"}],
+        )
+        with mock.patch.object(ctl, "run_sandbox_probe", return_value=(probe_data, None)):
+            result = self.run_ctl("doctor", "--json", succeeds=False)
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["ok"])
+        checks = self._checks_by_id(report)
+        self.assertEqual(checks["persistent_dirs"]["level"], "error")
+        self.assertIn(".gemini", checks["persistent_dirs"]["message"])
+        self.assertIn("--persist=.gemini", checks["persistent_dirs"]["fix"])
+        self.assertEqual(checks["provider_broken_links"]["level"], "error")
+        self.assertIn("codex", checks["provider_broken_links"]["message"])
+
+    def test_doctor_app_missing_returns_error_json(self):
+        del self.responses[f"info --user --show-ref {APP}"]
+        result = self.run_ctl("doctor", "--json", succeeds=False)
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["ok"])
+        self.assertIsNone(report["ref"])
+        checks = self._checks_by_id(report)
+        self.assertEqual(checks["app_and_probe"]["level"], "error")
+
+    def test_doctor_probe_timeout_and_failure(self):
+        self._set_doctor_permissions()
+        self._clear_running_instances()
+        with mock.patch.object(
+            ctl.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(cmd=["flatpak"], timeout=15),
+        ):
+            data, err = ctl.run_sandbox_probe("--user", False)
+        self.assertIsNone(data)
+        self.assertIn("timed out", err)
+
+        with mock.patch.object(ctl, "run_sandbox_probe", return_value=(None, "Sandbox probe timed out after 15s")):
+            result = self.run_ctl("doctor", "--json", succeeds=False)
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["ok"])
+        checks = self._checks_by_id(report)
+        self.assertEqual(checks["app_and_probe"]["level"], "error")
+        self.assertIn("timed out", checks["app_and_probe"]["message"])
+        self.assertIn("persistent_dirs", checks)
+        self.assertIn("running_build_stale", checks)
+
+        bad_proc = SimpleNamespace(returncode=1, stdout="", stderr="boom")
+        with mock.patch.object(ctl.subprocess, "run", return_value=bad_proc):
+            data, err = ctl.run_sandbox_probe("--user", False)
+        self.assertIsNone(data)
+        self.assertIn("status 1", err)
+
+    def test_doctor_ssh_agent_exit_codes(self):
+        self._set_doctor_permissions(sockets=("ssh-auth",))
+        self._clear_running_instances()
+        for code, expected_level in ((0, "ok"), (1, "ok"), (2, "warning")):
+            probe_data = self._base_probe_data(ssh_returncode=code)
+            with mock.patch.object(ctl, "run_sandbox_probe", return_value=(probe_data, None)):
+                res = self.run_ctl("doctor", "--json", succeeds=True)
+            checks = self._checks_by_id(json.loads(res.stdout))
+            self.assertEqual(checks["ssh_agent"]["level"], expected_level, f"code={code}")
+
+    def test_doctor_refuses_flatpak_info(self):
+        present_info = self.root / "flatpak-info"
+        present_info.write_text("[Application]\nname=com.t3tools.t3code\n")
+        result = self.run_ctl("doctor", succeeds=False, flatpak_info=present_info)
+        self.assertIn("outside Flatpak", result.stderr)
+
+    def test_sandbox_probe_symlinks_and_shadowing_false_positive_guard(self):
+        sandbox_home = self.root / "sandbox-home"
+        xdg_data = self.root / "xdg-data"
+        bin_dir = self.root / "probe-bin"
+        local_bin = sandbox_home / ".local" / "bin"
+        npm_bin = xdg_data / "npm-global" / "bin"
+        for d in (sandbox_home, xdg_data, bin_dir, local_bin, npm_bin):
+            d.mkdir(parents=True)
+
+        # Valid shared target: npm-global/bin/claude -> ~/.local/bin/claude (NOT shadowed)
+        target_claude = xdg_data / "claude-v1"
+        target_claude.write_text("#!/bin/sh\n")
+        (local_bin / "claude").symlink_to(target_claude)
+        (npm_bin / "claude").symlink_to(local_bin / "claude")
+
+        # Two different copies: shadowed
+        (local_bin / "codex").write_text("copy-a")
+        (npm_bin / "codex").write_text("copy-b")
+
+        # Broken symlink
+        (local_bin / "gemini").symlink_to(sandbox_home / "does-not-exist")
+
+        # Circular symlink
+        (npm_bin / "pi").symlink_to(npm_bin / "pi-loop")
+        (npm_bin / "pi-loop").symlink_to(npm_bin / "pi")
+
+        data, _ = self._run_probe_script(sandbox_home, xdg_data, bin_dir, check_ssh=False)
+        self.assertEqual(data["shadowed"], ["codex"])
+        broken_by_name = {item["name"]: item for item in data["broken_links"]}
+        self.assertEqual(broken_by_name["gemini"]["reason"], "broken")
+        self.assertEqual(broken_by_name["pi"]["reason"], "circular")
+        self.assertEqual(broken_by_name["pi-loop"]["reason"], "circular")
+        self.assertNotIn("claude", data["shadowed"])
+
+    def test_sandbox_probe_ssh_add_never_leaks_key_comments(self):
+        sandbox_home = self.root / "sandbox-ssh"
+        xdg_data = sandbox_home / "data"
+        bin_dir = sandbox_home / "bin"
+        for d in (sandbox_home, xdg_data, bin_dir):
+            d.mkdir(parents=True)
+
+        ssh_add = bin_dir / "ssh-add"
+        ssh_add.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "sys.stdout.write('256 SHA256:abc secret-comment@corp.example (ED25519)\\n')\n"
+            "sys.exit(int(sys.argv[-1]) if sys.argv[-1].isdigit() else 0)\n"
+        )
+        ssh_add.chmod(0o755)
+        # Override to test exit 0, 1, 2
+        for code in (0, 1, 2):
+            ssh_add.write_text(
+                f"#!{sys.executable}\n"
+                "import sys\n"
+                "sys.stdout.write('256 SHA256:abc secret-comment@corp.example (ED25519)\\n')\n"
+                f"sys.exit({code})\n"
+            )
+            data, raw = self._run_probe_script(sandbox_home, xdg_data, bin_dir, check_ssh=True)
+            self.assertEqual(data["ssh_returncode"], code)
+            self.assertNotIn("secret-comment@corp.example", raw)
+            self.assertNotIn("SHA256:abc", raw)
+
+    def test_sandbox_probe_github_remote_protocol_and_insteadof_guard(self):
+        sandbox_home = self.root / "sandbox-git"
+        xdg_data = sandbox_home / "data"
+        xdg_config = sandbox_home / ".config"
+        bin_dir = sandbox_home / "bin"
+        projects = sandbox_home / ".t3" / "projects"
+        for d in (sandbox_home, xdg_data, xdg_config, bin_dir, projects):
+            d.mkdir(parents=True)
+
+        gh_shim = bin_dir / "gh"
+        gh_shim.write_text("#!/bin/sh\necho https\n")
+        gh_shim.chmod(0o755)
+
+        def make_repo(name, origin_url, extra_config=None):
+            repo = projects / name
+            repo.mkdir()
+            git_env = {**os.environ, "HOME": str(sandbox_home), "XDG_CONFIG_HOME": str(xdg_config)}
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, env=git_env)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", origin_url], check=True, env=git_env)
+            if extra_config:
+                for key, val in extra_config:
+                    subprocess.run(["git", "-C", str(repo), "config", key, val], check=True, env=git_env)
+
+        make_repo("scp-ssh-repo", "git@github.com:owner/scp-ssh-repo.git")
+        make_repo("scheme-ssh-repo", "ssh://git@github.com/owner/scheme-ssh-repo.git")
+        make_repo(
+            "rewritten-repo",
+            "git@github.com:owner/rewritten-repo.git",
+            extra_config=[('url.https://github.com/.insteadOf', 'git@github.com:')],
+        )
+        make_repo("cred-https-repo", "https://user:super-secret-pat@github.com/owner/cred-https-repo.git")
+        make_repo("gitlab-ssh-repo", "git@gitlab.com:owner/gitlab-ssh-repo.git")
+
+        data, raw = self._run_probe_script(sandbox_home, xdg_data, bin_dir, check_ssh=False)
+        self.assertEqual(data["gh_protocol"], "https")
+        self.assertEqual(data["github_ssh_repos"], ["scheme-ssh-repo", "scp-ssh-repo"])
+        self.assertNotIn("rewritten-repo", data["github_ssh_repos"])
+        self.assertNotIn("super-secret-pat", raw)
+
+    def test_sandbox_probe_state_db_size(self):
+        sandbox_home = self.root / "sandbox-db"
+        xdg_data = sandbox_home / "data"
+        bin_dir = sandbox_home / "bin"
+        db_file = sandbox_home / ".t3" / "userdata" / "statev2.sqlite"
+        for d in (sandbox_home, xdg_data, bin_dir, db_file.parent):
+            d.mkdir(parents=True)
+
+        data_missing, _ = self._run_probe_script(sandbox_home, xdg_data, bin_dir)
+        self.assertFalse(data_missing["state_db"]["exists"])
+
+        db_file.write_bytes(b"x" * 4096)
+        data_present, _ = self._run_probe_script(sandbox_home, xdg_data, bin_dir)
+        self.assertTrue(data_present["state_db"]["exists"])
+        self.assertEqual(data_present["state_db"]["size_bytes"], 4096)
+        self.assertIsInstance(data_present["state_db"]["free_bytes"], int)
+        self.assertGreaterEqual(data_present["state_db"]["free_bytes"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
