@@ -576,6 +576,7 @@ class AppImageUpdateWorkflowTests(unittest.TestCase):
         runtime_source = "\n".join([
             "function evaluatePullRequestWatch() {}",
             "const makeDeviceHubOperations = () => {};",
+            f'var deviceToolVersions = {{"agent-device": "0.22.0", "expo-device-hub": "{patch.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};',
             "const noticeKind = command.notification?.source.kind;",
             "const SCREENSHOT_TIMEOUT = seconds$8(20);",
             patch.PR_WATCH_GOAL_BEFORE,

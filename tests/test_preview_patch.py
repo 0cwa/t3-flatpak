@@ -47,6 +47,7 @@ def integration_modules(suffix="new", symbol="901"):
     runtime_source = "\n".join([
         "function evaluatePullRequestWatch() {}",
         "const makeDeviceHubOperations = () => {};",
+        f'var deviceToolVersions = {{"agent-device": "0.22.0", "expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};',
         "const noticeKind = command.notification?.source.kind;",
         "const SCREENSHOT_TIMEOUT = seconds$8(20);",
         PATCH.PR_WATCH_GOAL_BEFORE, PATCH.PR_WATCH_GOAL_GATE_BEFORE,
@@ -119,6 +120,7 @@ def minified_integration_modules(suffix="abc123", symbol="E7"):
         'if(e!==void 0&&n!==void 0&&t?.providerSessionId!=null&&(!fe||t.goal?.status===`active`)&&(i===void 0||!S_(i))){'
         'let n=yield*_.get(t.providerSessionId).pipe(H(()=>rl()));'
         'ec(n)&&!(yield*stopReachedRun(r,r.threadId,e.id))&&(E={type:`steer_active`,targetRunId:e.id})}}}'
+        f'var aX={{"agent-device":`0.22.0`,"expo-device-hub":`{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}`}};'
         'const WX=Dp(20),KAe=Dp(45),makeDeviceHubOperations=e=>({'
         'shot:()=>x.pipe(J(Xe),J(e=>e.arrayBuffer),L(e=>new Uint8Array(e)),pl,q2(WX),'
         'j(e=>new dn({operation:`screenshot`,reason:`hub_error`,cause:e}))),'
@@ -142,22 +144,33 @@ def minified_integration_modules(suffix="abc123", symbol="E7"):
 
 class PreviewPatchTests(unittest.TestCase):
     def test_android_hub_patch_rejects_moved_or_duplicated_sites(self):
-        sites = (PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE)
-        source = "\n".join((*sites, json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE), "const SCREENSHOT_TIMEOUT = seconds(20);"))
+        hub_pin = f'var deviceToolVersions = {{"expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};'
+        sites = (
+            (PATCH.ANDROID_HUB_SPAWN_BEFORE, "exactly one reviewed hub site"),
+            (PATCH.ANDROID_SHUTDOWN_BEFORE, "exactly one reviewed shutdown site"),
+        )
+        source = "\n".join((
+            hub_pin,
+            *(site for site, _ in sites),
+            json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE),
+            "const SCREENSHOT_TIMEOUT = seconds(20);",
+        ))
         result = PATCH.patch_android_device_operations(source)
         self.assertIn(PATCH.ANDROID_HUB_SPAWN_AFTER, result)
         self.assertIn(PATCH.ANDROID_SHUTDOWN_AFTER, result)
-        for site in sites:
+        for site, expected_error in sites:
             with self.subTest(site=site):
-                with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site"):
+                with self.assertRaisesRegex(ValueError, expected_error):
                     PATCH.patch_android_device_operations(source.replace(site, "changed upstream"))
-                with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site"):
+                with self.assertRaisesRegex(ValueError, expected_error):
                     PATCH.patch_android_device_operations(source + site)
 
     def test_android_node_arguments_preserve_platform_preloads_and_shutdown_timeout(self):
+        hub_pin = f'var deviceToolVersions = {{"expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};'
         for suffix in ("", "$8"):
             with self.subTest(suffix=suffix):
                 source = "\n".join((
+                    hub_pin,
                     PATCH.ANDROID_NODE_ARGS_BEFORE,
                     f"const ANDROID_SHUTDOWN_TIMEOUT = seconds{suffix}(45);",
                     'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
@@ -173,19 +186,22 @@ class PreviewPatchTests(unittest.TestCase):
                 self.assertEqual(result.count("ANDROID_SHUTDOWN_TIMEOUT).pipe"), 1)
 
         base_source = "\n".join((
+            hub_pin,
             PATCH.ANDROID_NODE_ARGS_BEFORE,
             "const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);",
             'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
             json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE_013),
             "const SCREENSHOT_TIMEOUT = seconds$8(20);",
         ))
-        for invalid in (base_source.replace(PATCH.ANDROID_NODE_ARGS_BEFORE, "changed helper"),
-                        base_source + PATCH.ANDROID_NODE_ARGS_BEFORE,
-                        base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", ""),
-                        base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", "const ANDROID_SHUTDOWN_TIMEOUT = seconds$9(45);"),
-                        base_source.replace("ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))", "")):
+        for invalid, expected_error in (
+            (base_source.replace(PATCH.ANDROID_NODE_ARGS_BEFORE, "changed helper"), "exactly one reviewed hub site"),
+            (base_source + PATCH.ANDROID_NODE_ARGS_BEFORE, "exactly one reviewed hub site"),
+            (base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", ""), "exactly one reviewed shutdown site"),
+            (base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", "const ANDROID_SHUTDOWN_TIMEOUT = seconds$9(45);"), "exactly one reviewed shutdown site"),
+            (base_source.replace("ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))", ""), "exactly one reviewed shutdown site"),
+        ):
             with self.subTest(invalid=invalid[-80:]):
-                with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site / missing-SDK reason"):
+                with self.assertRaisesRegex(ValueError, expected_error):
                     PATCH.patch_android_device_operations(invalid)
 
     def test_pr_watch_completion_supports_v013_and_v014_owed_expressions(self):
@@ -399,8 +415,9 @@ export function documentation() { return "from ./description.mjs"; }
             self.assertTrue(PATCH.patch_server(modules[server]).startswith("import "))
 
     def test_missing_sdk_reason_is_replaced_once_with_packaged_commands(self):
+        hub_pin = f'var deviceToolVersions = {{"expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};'
         source = "\n".join(
-            [PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE,
+            [hub_pin, PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE,
              json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE), "const SCREENSHOT_TIMEOUT = seconds(20);"]
         )
         result = PATCH.patch_android_device_operations(source)
@@ -686,6 +703,77 @@ export function documentation() { return "from ./description.mjs"; }
             "export{helperA,sTe as runServer,helperB as exportedB};",
         )
         self.assertEqual(PATCH.resolve_modules(modules)["server"], server)
+
+    def test_android_expo_device_hub_version_contract_and_cli_lookup(self):
+        script = str(ROOT / "scripts/patch-preview-browser.py")
+        for label, builder in (("unminified", integration_modules), ("minified", minified_integration_modules)):
+            with self.subTest(fixture=label):
+                modules, _, runtime = builder()
+                with tempfile.TemporaryDirectory() as directory:
+                    archive = Path(directory) / "app.asar"
+                    write_archive(archive, modules)
+                    lookup = subprocess.run(
+                        [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(lookup.returncode, 0, lookup.stdout + lookup.stderr)
+                    self.assertEqual(lookup.stdout.strip(), PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION)
+
+                    # Installed CI runs lookup against an already-patched app.asar.
+                    PATCH.patch_archive(archive)
+                    patched_lookup = subprocess.run(
+                        [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(patched_lookup.returncode, 0, patched_lookup.stdout + patched_lookup.stderr)
+                    self.assertEqual(patched_lookup.stdout.strip(), PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION)
+
+                    # A bumped upstream version fails --check before Flatpak build, while CLI lookup reports it.
+                    bumped = {
+                        **modules,
+                        runtime: modules[runtime].replace(PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION, "0.27.0", 1),
+                    }
+                    write_archive(archive, bumped)
+                    original = archive.read_bytes()
+                    check = subprocess.run(
+                        [sys.executable, script, "--check", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(check.returncode, 0)
+                    self.assertIn("Android:", check.stderr)
+                    self.assertIn(PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION, check.stderr)
+                    self.assertIn("0.27.0", check.stderr)
+                    self.assertEqual(archive.read_bytes(), original)
+                    bumped_lookup = subprocess.run(
+                        [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(bumped_lookup.returncode, 0, bumped_lookup.stdout + bumped_lookup.stderr)
+                    self.assertEqual(bumped_lookup.stdout.strip(), "0.27.0")
+
+                    # Missing or duplicated version pins fail closed for both --check and CLI lookup.
+                    for bad_runtime in (
+                        modules[runtime].replace("expo-device-hub", "other-hub"),
+                        modules[runtime] + '\nconst dup = {"expo-device-hub": "0.26.1"};',
+                    ):
+                        write_archive(archive, {**modules, runtime: bad_runtime})
+                        with self.assertRaisesRegex(ValueError, "exactly one expo-device-hub version pin"):
+                            PATCH.patch_archive(archive, check=True)
+                        bad_lookup = subprocess.run(
+                            [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                            capture_output=True, text=True, check=False,
+                        )
+                        self.assertNotEqual(bad_lookup.returncode, 0)
+                        self.assertIn("exactly one expo-device-hub version pin", bad_lookup.stderr)
+
+    def test_minified_android_shutdown_failure_uses_distinct_error(self):
+        modules, _, runtime = minified_integration_modules()
+        broken = modules[runtime].replace(
+            "postShutdown(`/api/devices/shutdown`,{platform:e.platform,id:e.id},KAe).pipe(fu(t=>emulatorExited(e.id)))",
+            "postShutdown(`/api/devices/shutdown`,{platform:e.platform,id:e.id},otherTimeout)",
+        )
+        with self.assertRaisesRegex(ValueError, "exactly one reviewed shutdown site"):
+            PATCH.patch_android_device_operations(broken)
 
 
 if __name__ == "__main__":

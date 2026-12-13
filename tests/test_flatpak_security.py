@@ -105,7 +105,7 @@ class FlatpakSecurityTests(unittest.TestCase):
         self,
         grant,
         allowed,
-        persistent=".ssh;.pi;.gemini;.local/bin;",
+        persistent=".t3;.pi;.gemini;.codex;.claude;.ssh;.local/bin;",
         sockets="",
         devices="dri;kvm;",
         bus_policy="",
@@ -159,10 +159,21 @@ class FlatpakSecurityTests(unittest.TestCase):
                 self.check_installed_permissions(grant, allowed)
 
     def test_installed_antigravity_state_requires_persistence(self):
-        for persistent in (".ssh;.pi;.local/bin;", ".ssh;.pi;.gemini/config;.local/bin;"):
+        for persistent in (
+            ".t3;.pi;.codex;.claude;.ssh;.local/bin;",
+            ".t3;.pi;.gemini/config;.codex;.claude;.ssh;.local/bin;",
+        ):
             with self.subTest(persistent=persistent):
                 self.check_installed_permissions("", False, persistent)
         self.check_installed_permissions("", True)
+
+    def test_installed_permissions_require_all_persistent_directories(self):
+        required = (".t3", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin")
+        for missing in required:
+            with self.subTest(missing=missing):
+                present = ";".join(entry for entry in required if entry != missing) + ";"
+                self.check_installed_permissions("", False, present)
+        self.check_installed_permissions("", True, ";".join(required) + ";")
 
     def test_installed_permissions_reject_ssh_auth_wide_devices_and_bus_portal(self):
         self.check_installed_permissions("", False, sockets="wayland;ssh-auth;")

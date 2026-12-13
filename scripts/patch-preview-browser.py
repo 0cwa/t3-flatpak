@@ -197,9 +197,36 @@ MINIFIED_ANDROID_NODE_ARGS_PATTERN = re.compile(
 ANDROID_SHUTDOWN_BEFORE = 'hubJson(request, HubActionResult, "shutdown")'
 # Expo's Android shutdown waits up to 30 seconds after the console command.
 ANDROID_SHUTDOWN_AFTER = 'hubJson(request, HubActionResult, "shutdown", device.platform === "android" ? seconds(45) : void 0)'
+REVIEWED_EXPO_DEVICE_HUB_VERSION = "0.26.1"
+EXPO_DEVICE_HUB_VERSION_PATTERN = re.compile(
+    r'''(?P<key_quote>["'`])expo-device-hub(?P=key_quote)\s*:\s*'''
+    r'''(?P<val_quote>["'`])(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?P=val_quote)'''
+)
+
+
+def extract_expo_device_hub_version(source):
+    """Return the unique expo-device-hub version pinned in the active runtime module."""
+    matches = syntax_matches(source, EXPO_DEVICE_HUB_VERSION_PATTERN)
+    if len(matches) != 1:
+        raise ValueError(
+            f"Android device patch expected exactly one expo-device-hub version pin; found {len(matches)}"
+        )
+    return matches[0]["version"]
+
+
+def resolve_expo_device_hub_version(filename):
+    """Resolve the active runtime module from an archive and return its expo-device-hub version."""
+    resolved = resolve_archive(Path(filename))
+    return extract_expo_device_hub_version(resolved["sources"][resolved["runtime"]])
 
 
 def patch_android_device_operations(source):
+    hub_version = extract_expo_device_hub_version(source)
+    if hub_version != REVIEWED_EXPO_DEVICE_HUB_VERSION:
+        raise ValueError(
+            f"Android device patch expects reviewed expo-device-hub {REVIEWED_EXPO_DEVICE_HUB_VERSION}; "
+            f"found {hub_version} (review android/device-hub.mjs and update its hashes)"
+        )
     durations = syntax_matches(source, ANDROID_DURATION_PATTERN)
     minified_durations = [] if durations else syntax_matches(source, MINIFIED_ANDROID_DURATION_PATTERN)
     if len(durations) == 1 and not minified_durations:
@@ -260,7 +287,7 @@ def patch_android_device_operations(source):
             "Android device patch expected exactly one reviewed Node argument helper",
         )
     else:
-        raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+        raise ValueError("Android device patch expected exactly one reviewed hub site")
 
     old_shutdown_sites = syntax_matches(source, re.compile(re.escape(ANDROID_SHUTDOWN_BEFORE)))
     if len(old_shutdown_sites) == 1 and minified_shutdown_var is None:
@@ -275,7 +302,7 @@ def patch_android_device_operations(source):
         )
         use = syntax_matches(source, re.compile(r"ANDROID_SHUTDOWN_TIMEOUT\)\.pipe\(catch_\(\(cause\) => emulatorExited\("))
         if len(timeout) != 1 or len(use) != 1:
-            raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+            raise ValueError("Android device patch expected exactly one reviewed shutdown site")
     elif not old_shutdown_sites and minified_shutdown_var is not None:
         use = syntax_matches(
             source,
@@ -285,9 +312,9 @@ def patch_android_device_operations(source):
             ),
         )
         if len(use) != 1:
-            raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+            raise ValueError("Android device patch expected exactly one reviewed shutdown site")
     else:
-        raise ValueError("Android device patch expected exactly one reviewed hub site / missing-SDK reason")
+        raise ValueError("Android device patch expected exactly one reviewed shutdown site")
     return source
 
 # T3 0.1.11 already keeps check delivery independent of comment API failures.
@@ -1042,13 +1069,24 @@ def main(argv=None):
         action="store_true",
         help="Rewrite com.t3tools.T3Code.desktop to com.t3tools.t3code.desktop in app.asar",
     )
+    parser.add_argument(
+        "--print-expo-device-hub-version",
+        action="store_true",
+        help="Print the unique expo-device-hub version pinned in the active runtime module",
+    )
     args = parser.parse_args(argv)
+    if args.print_expo_device_hub_version and (args.check or args.rewrite_desktop_name):
+        parser.error("--print-expo-device-hub-version cannot be combined with --check or --rewrite-desktop-name")
     try:
-        if args.rewrite_desktop_name:
+        if args.print_expo_device_hub_version:
+            print(resolve_expo_device_hub_version(args.archive))
+        elif args.rewrite_desktop_name:
             rewrite_desktop_name(args.archive, check=args.check)
         else:
             patch_archive(args.archive, check=args.check)
     except (OSError, ValueError, KeyError, IndexError, struct.error) as error:
+        if args.print_expo_device_hub_version:
+            sys.exit(f"expo-device-hub version lookup failed:\n{error}")
         action = "Desktop name rewrite" if args.rewrite_desktop_name else "Archive patch"
         mode = " check" if args.check else ""
         sys.exit(f"{action}{mode} failed:\n{error}")
