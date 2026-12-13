@@ -68,14 +68,14 @@ def scan_bin_dir(directory, label):
                 reason = "circular" if exc.errno == errno.ELOOP else "broken"
                 broken.append({"dir": label, "name": name, "reason": reason})
                 continue
-            if stat.S_ISREG(st.st_mode):
+            if stat.S_ISREG(st.st_mode) and os.access(entry, os.X_OK):
                 valid_files[name] = os.path.realpath(entry)
         else:
             try:
                 st = os.stat(entry)
             except OSError:
                 continue
-            if stat.S_ISREG(st.st_mode):
+            if stat.S_ISREG(st.st_mode) and os.access(entry, os.X_OK):
                 valid_files[name] = os.path.realpath(entry)
     return broken, valid_files
 
@@ -90,9 +90,22 @@ def main():
 
     home = Path.home()
     xdg_data_home = Path(os.environ.get("XDG_DATA_HOME") or (home / ".local" / "share"))
-    npm_prefix = Path(os.environ.get("NPM_CONFIG_PREFIX") or (xdg_data_home / "npm-global"))
+    npm_prefix = xdg_data_home / "npm-global"
 
-    local_broken, local_files = scan_bin_dir(home / ".local" / "bin", "~/.local/bin")
+    local_bin = home / ".local" / "bin"
+    flatpak_id = os.environ.get("FLATPAK_ID")
+    scan_local = True
+    if flatpak_id:
+        persisted_local_bin = home / ".var" / "app" / flatpak_id / ".local" / "bin"
+        try:
+            scan_local = os.path.samefile(local_bin, persisted_local_bin)
+        except OSError:
+            scan_local = False
+
+    if scan_local:
+        local_broken, local_files = scan_bin_dir(local_bin, "~/.local/bin")
+    else:
+        local_broken, local_files = [], {}
     npm_broken, npm_files = scan_bin_dir(npm_prefix / "bin", "npm-global/bin")
 
     shadowed = []
@@ -169,11 +182,16 @@ def main():
     try:
         if db_path.is_file():
             size_bytes = db_path.stat().st_size
-            vfs = os.statvfs(db_path.parent)
+            free_bytes = None
+            try:
+                vfs = os.statvfs(db_path.parent)
+                free_bytes = vfs.f_bavail * vfs.f_frsize
+            except OSError:
+                pass
             state_db = {
                 "exists": True,
                 "size_bytes": size_bytes,
-                "free_bytes": vfs.f_bavail * vfs.f_frsize,
+                "free_bytes": free_bytes,
             }
     except OSError:
         pass
@@ -495,7 +513,6 @@ def doctor(scope):
     installation = scope[2:]
     try:
         ref, arch, metadata = deployed(scope)
-        status_data = status(scope, ref, arch, metadata)
     except (ControllerError, OSError, UnicodeError):
         checks = [
             make_check(
@@ -509,6 +526,24 @@ def doctor(scope):
             "ok": False,
             "installation": installation,
             "ref": None,
+            "checks": checks,
+        }
+
+    try:
+        status_data = status(scope, ref, arch, metadata)
+    except (ControllerError, OSError, UnicodeError):
+        checks = [
+            make_check(
+                "app_and_probe",
+                "error",
+                f"Could not inspect {APP} permissions or running instances in the {installation} installation",
+                f"Verify the {installation} Flatpak installation with `flatpak info {scope} {APP}` and retry.",
+            )
+        ]
+        return {
+            "ok": False,
+            "installation": installation,
+            "ref": ref,
             "checks": checks,
         }
 
@@ -619,7 +654,7 @@ def doctor(scope):
             "github_remote_protocol",
             "warning",
             f"gh is configured for https, so GitHub SSH origin remotes may fail for: {', '.join(github_ssh_repos)}",
-            'Run git config --global url."https://github.com/".insteadOf "git@github.com:" inside the sandbox, or switch those remotes to HTTPS.',
+            'Run git config --global url."https://github.com/".insteadOf "git@github.com:" and --add "ssh://git@github.com/" inside the sandbox, or switch those remotes to HTTPS.',
         ))
     else:
         checks.append(make_check(

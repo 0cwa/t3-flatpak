@@ -353,6 +353,50 @@ class ControllerTest(unittest.TestCase):
             data, err = ctl.run_sandbox_probe("--user", False)
         self.assertIsNone(data)
         self.assertIn("status 1", err)
+        self.assertNotIn("boom", err)
+
+        good_proc = SimpleNamespace(returncode=0, stdout='{"broken_links": []}\n', stderr="")
+        with mock.patch.object(ctl.subprocess, "run", return_value=good_proc) as run_mock:
+            data, err = ctl.run_sandbox_probe("--system", True)
+        self.assertEqual(data, {"broken_links": []})
+        self.assertIsNone(err)
+        argv = run_mock.call_args[0][0]
+        self.assertEqual(argv[:4], ["flatpak", "run", "--system", "--command=python3"])
+        self.assertEqual(argv[-1], "1")
+
+        for bad_stdout, expected in (
+            ("not-json", "invalid JSON"),
+            ('["not-a-dict"]', "unexpected output"),
+        ):
+            with mock.patch.object(
+                ctl.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout=bad_stdout, stderr=""),
+            ):
+                data, err = ctl.run_sandbox_probe("--user", False)
+            self.assertIsNone(data)
+            self.assertIn(expected, err)
+
+    def test_doctor_system_scope(self):
+        self._clear_running_instances()
+        for key in list(self.responses):
+            if " --user " in key:
+                self.responses[key.replace(" --user ", " --system ")] = self.responses[key]
+        self.responses[f"info --system --show-permissions {REF}"] = (
+            "[Context]\n"
+            "sockets=ssh-auth;\n"
+            "persistent=.t3;.pi;.gemini;.codex;.claude;.ssh;\n"
+        )
+        probe_data = self._base_probe_data()
+        with mock.patch.object(ctl, "run_sandbox_probe", return_value=(probe_data, None)) as probe_mock:
+            result = self.run_ctl("--system", "doctor", "--json", succeeds=False)
+        self.assertEqual(result.returncode, 1)
+        probe_mock.assert_called_once_with("--system", True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["installation"], "system")
+        checks = self._checks_by_id(report)
+        self.assertEqual(checks["persistent_dirs"]["level"], "error")
+        self.assertIn("--system", checks["persistent_dirs"]["fix"])
 
     def test_doctor_ssh_agent_exit_codes(self):
         self._set_doctor_permissions(sockets=("ssh-auth",))
@@ -382,12 +426,26 @@ class ControllerTest(unittest.TestCase):
         # Valid shared target: npm-global/bin/claude -> ~/.local/bin/claude (NOT shadowed)
         target_claude = xdg_data / "claude-v1"
         target_claude.write_text("#!/bin/sh\n")
+        target_claude.chmod(0o755)
         (local_bin / "claude").symlink_to(target_claude)
         (npm_bin / "claude").symlink_to(local_bin / "claude")
 
-        # Two different copies: shadowed
+        # Hardlink to same inode (NOT shadowed)
+        hardlinked = local_bin / "same-inode"
+        hardlinked.write_text("#!/bin/sh\n")
+        hardlinked.chmod(0o755)
+        os.link(hardlinked, npm_bin / "same-inode")
+
+        # Non-executable duplicate (NOT shadowed)
+        (local_bin / "disabled-tool").write_text("#!/bin/sh\n")
+        (npm_bin / "disabled-tool").write_text("#!/bin/sh\n")
+        (npm_bin / "disabled-tool").chmod(0o755)
+
+        # Two different executable copies: shadowed
         (local_bin / "codex").write_text("copy-a")
+        (local_bin / "codex").chmod(0o755)
         (npm_bin / "codex").write_text("copy-b")
+        (npm_bin / "codex").chmod(0o755)
 
         # Broken symlink
         (local_bin / "gemini").symlink_to(sandbox_home / "does-not-exist")
@@ -403,6 +461,8 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(broken_by_name["pi"]["reason"], "circular")
         self.assertEqual(broken_by_name["pi-loop"]["reason"], "circular")
         self.assertNotIn("claude", data["shadowed"])
+        self.assertNotIn("same-inode", data["shadowed"])
+        self.assertNotIn("disabled-tool", data["shadowed"])
 
     def test_sandbox_probe_ssh_add_never_leaks_key_comments(self):
         sandbox_home = self.root / "sandbox-ssh"
@@ -412,24 +472,19 @@ class ControllerTest(unittest.TestCase):
             d.mkdir(parents=True)
 
         ssh_add = bin_dir / "ssh-add"
-        ssh_add.write_text(
-            f"#!{sys.executable}\n"
-            "import sys\n"
-            "sys.stdout.write('256 SHA256:abc secret-comment@corp.example (ED25519)\\n')\n"
-            "sys.exit(int(sys.argv[-1]) if sys.argv[-1].isdigit() else 0)\n"
-        )
-        ssh_add.chmod(0o755)
-        # Override to test exit 0, 1, 2
         for code in (0, 1, 2):
             ssh_add.write_text(
                 f"#!{sys.executable}\n"
                 "import sys\n"
                 "sys.stdout.write('256 SHA256:abc secret-comment@corp.example (ED25519)\\n')\n"
+                "sys.stderr.write('secret-stderr-comment@corp.example\\n')\n"
                 f"sys.exit({code})\n"
             )
+            ssh_add.chmod(0o755)
             data, raw = self._run_probe_script(sandbox_home, xdg_data, bin_dir, check_ssh=True)
             self.assertEqual(data["ssh_returncode"], code)
             self.assertNotIn("secret-comment@corp.example", raw)
+            self.assertNotIn("secret-stderr-comment@corp.example", raw)
             self.assertNotIn("SHA256:abc", raw)
 
     def test_sandbox_probe_github_remote_protocol_and_insteadof_guard(self):
