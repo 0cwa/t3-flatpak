@@ -828,7 +828,8 @@ class PublicationGateTests(unittest.TestCase):
         self.assertEqual(calls[0][:3], ["python3", "-m", "venv"])
         self.assertEqual(calls[1][:4], ["python3", "-m", "pip", "install"])
         self.assertIn(["python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], calls)
-        self.assertIn(["node", "--test", "tests/test-preview-files.mjs"], calls)
+        self.assertIn(["node", "--test", "tests/test-*.mjs"], calls)
+        self.assertIn(["python3", "-m", "py_compile", "scripts/*.py", "tests/*.py"], calls)
         self.assertIn(["python3", "scripts/check-flatpak-security.py"], calls)
         self.assertIn(["python3", "scripts/check-pages-artifact-contract.py"], calls)
 
