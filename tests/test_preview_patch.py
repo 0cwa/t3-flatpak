@@ -775,6 +775,13 @@ export function documentation() { return "from ./description.mjs"; }
         with self.assertRaisesRegex(ValueError, "exactly one reviewed shutdown site"):
             PATCH.patch_android_device_operations(broken)
 
+    def test_minified_pr_watch_preserves_renamed_is_failed_check_identifier(self):
+        modules, _, runtime = minified_integration_modules()
+        renamed = modules[runtime].replace("E.some(isFailedCheck)", "E.some(isFailedCheck$1)", 1)
+        patched = PATCH.patch_pr_watch_completion(renamed)
+        self.assertIn("isFailedCheck$1(__check)", patched)
+        self.assertNotIn("isFailedCheck(__check)", patched)
+
 
 if __name__ == "__main__":
     unittest.main()

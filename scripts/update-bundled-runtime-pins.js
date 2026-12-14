@@ -25,8 +25,11 @@ async function fetchJson(url) {
 }
 
 function compareVersions(a, b) {
-  const pa = a.split(/[.p]/).map(Number);
-  const pb = b.split(/[.p]/).map(Number);
+  const pa = a.replace(/^v/, "").split(/[.p]/).map(Number);
+  const pb = b.replace(/^v/, "").split(/[.p]/).map(Number);
+  if (pa.some(Number.isNaN) || pb.some(Number.isNaN)) {
+    fail(`Invalid numeric version comparison: ${a} vs ${b}`);
+  }
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
     const delta = (pa[i] || 0) - (pb[i] || 0);
     if (delta !== 0) return delta;
@@ -161,9 +164,12 @@ function replaceOpenSsh(manifest, next) {
   );
 }
 
-function validateMajor(current, next, label) {
+function validateUpdate(current, next, label) {
   if (!allowMajor && majorOf(next.version) !== current.major) {
     fail(`${label} update crosses major version: ${current.version} -> ${next.version}`);
+  }
+  if (compareVersions(next.version, current.version) < 0) {
+    fail(`${label} update would downgrade version: ${current.version} -> ${next.version}`);
   }
 }
 
@@ -177,9 +183,9 @@ async function main() {
     latestOpenSsh(current.openssh),
   ]);
 
-  validateMajor(current.node, node, "Node.js");
-  validateMajor(current.git, git, "Git");
-  validateMajor(current.openssh, openssh, "OpenSSH");
+  validateUpdate(current.node, node, "Node.js");
+  validateUpdate(current.git, git, "Git");
+  validateUpdate(current.openssh, openssh, "OpenSSH");
 
   let updated = original;
   updated = replaceNode(updated, node);

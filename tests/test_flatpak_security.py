@@ -9,6 +9,9 @@ import unittest
 
 CHECKER = Path(__file__).resolve().parents[1] / "scripts/check-flatpak-security.py"
 SAFE_LAUNCHER = '#!/bin/bash\nexec /app/bin/t3code "$@"\n'
+REQUIRED_PERSIST = (".t3", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin")
+REQUIRED_PERSIST_YAML = "".join(f"  - --persist={entry}\n" for entry in REQUIRED_PERSIST)
+REQUIRED_PERSIST_LIST = ", ".join(f'"--persist={entry}"' for entry in REQUIRED_PERSIST)
 
 
 class FlatpakSecurityTests(unittest.TestCase):
@@ -27,25 +30,25 @@ class FlatpakSecurityTests(unittest.TestCase):
 
     def test_yaml_scalar_forms_cannot_hide_host_access(self):
         for source in (
-            'permission: &permission --filesystem=home\nfinish-args:\n  - *permission\n',
-            'finish-args:\n  - "--filesystem=\\x68ome"\n',
-            'finish-args:\n  - >-\n    --filesystem=home\n',
-            'finish-args: ["--filesystem=home:ro"]\n',
-            'defaults: &defaults {finish-args: ["--filesystem=home"]}\n<<: *defaults\n',
+            f'permission: &permission --filesystem=home\nfinish-args:\n  - *permission\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
+            f'finish-args:\n  - "--filesystem=\\x68ome"\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
+            f'finish-args:\n  - >-\n    --filesystem=home\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
+            f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem=home:ro"]\n',
+            f'defaults: &defaults {{finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem=home"]}}\n<<: *defaults\n',
         ):
             with self.subTest(source=source):
                 self.check_source(source, False)
 
     def test_wildcard_bus_names_and_split_arguments(self):
         for arguments in (
-            '["--talk-name=org.freedesktop.*"]',
-            '["--own-name=org.*"]',
-            '["--talk-name", "org.freedesktop.Flatpak"]',
-            '["--socket", "session-bus"]',
-            '["--filesystem", "home:ro"]',
+            '"--talk-name=org.freedesktop.*"',
+            '"--own-name=org.*"',
+            '"--talk-name", "org.freedesktop.Flatpak"',
+            '"--socket", "session-bus"',
+            '"--filesystem", "home:ro"',
         ):
             with self.subTest(arguments=arguments):
-                self.check_source(f"finish-args: {arguments}\n", False)
+                self.check_source(f"finish-args: [{REQUIRED_PERSIST_LIST}, {arguments}]\n", False)
 
     def test_device_grants_reject_all_but_allow_narrow_devices(self):
         for argument in (
@@ -53,18 +56,21 @@ class FlatpakSecurityTests(unittest.TestCase):
             '"--device=usb"', '"--device", "input"',
         ):
             with self.subTest(argument=argument):
-                self.check_source(f"finish-args: [{argument}]\n", False)
-        self.check_source('finish-args: ["--device=kvm", "--device=dri"]\n', True)
+                self.check_source(f"finish-args: [{REQUIRED_PERSIST_LIST}, {argument}]\n", False)
+        self.check_source(
+            f'finish-args: [{REQUIRED_PERSIST_LIST}, "--device=kvm", "--device=dri"]\n', True
+        )
 
     def test_normalized_credential_paths_and_parent_grants(self):
         for path in (
             "~/./.ssh:ro", "~/.ssh/key:ro", "~/.ssh/../.gnupg:ro",
-            "~/.local:ro", "~/.config:ro", "xdg-config:ro",
+            "~/.local:ro", "~/.local/share:ro", "~/.local/share/keyrings:ro",
+            "~/.config:ro", "xdg-config:ro",
             "/home/alice/.ssh:ro", "/var/home/alice/.gnupg:ro", "/root/.ssh:ro",
             "//home/alice/.ssh:ro", "~/../alice/.ssh:ro", "xdg-config/../.ssh:ro",
         ):
             with self.subTest(path=path):
-                self.check_source(f'finish-args: ["--filesystem={path}"]\n', False)
+                self.check_source(f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem={path}"]\n', False)
 
     def test_host_pi_and_other_app_state_cannot_be_mounted(self):
         for path in (
@@ -75,7 +81,7 @@ class FlatpakSecurityTests(unittest.TestCase):
             "~/.t3:ro", "~/.codex:ro", "~/.claude:ro",
         ):
             with self.subTest(path=path):
-                self.check_source(f'finish-args: ["--filesystem={path}"]\n', False)
+                self.check_source(f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem={path}"]\n', False)
 
     def test_host_antigravity_state_cannot_be_mounted(self):
         for path in (
@@ -87,8 +93,11 @@ class FlatpakSecurityTests(unittest.TestCase):
             "~:ro", "home:ro", "/home/alice:ro", "/var/home/alice:ro",
         ):
             with self.subTest(path=path):
-                self.check_source(f'finish-args: ["--filesystem={path}"]\n', False)
-        self.check_source('finish-args: ["--filesystem=~/.gemini-public-project:ro"]\n', True)
+                self.check_source(f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem={path}"]\n', False)
+        self.check_source(
+            f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem=~/.gemini-public-project:ro"]\n',
+            True,
+        )
 
     def test_invalid_or_ambiguous_manifests_fail_closed(self):
         for source in (
@@ -124,8 +133,6 @@ class FlatpakSecurityTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0 if allowed else 1, result.stdout + result.stderr)
             if not allowed:
                 self.assertIn("FAIL:", result.stderr)
-        if not allowed:
-            self.assertIn("FAIL:", result.stderr)
 
     def test_installed_permissions_reject_credential_files_and_parents(self):
         for grant, allowed in (
@@ -153,6 +160,7 @@ class FlatpakSecurityTests(unittest.TestCase):
             ("~:ro", False),
             ("/home:ro", False),
             ("host:ro", False),
+            ("xdg-data:ro", False),
             ("~/../alice/.pi:ro", False),
         ):
             with self.subTest(grant=grant):
@@ -187,32 +195,59 @@ class FlatpakSecurityTests(unittest.TestCase):
             'network: &network "--share=network"\n'
             'finish-args:\n'
             '  - *network\n'
-            '  - --persist=.ssh\n'
-            '  - --persist=.pi\n'
-            '  - --persist=.gemini\n'
-            '  - --persist=.codex\n'
-            '  - --persist=.claude\n'
-            '  - --persist=.t3\n'
+            f'{REQUIRED_PERSIST_YAML}'
             '  - --filesystem=xdg-documents/projects:rw\n'
             '  - --filesystem=~/.ssh-public-project:ro\n'
             '  - --talk-name=org.freedesktop.Notifications\n',
             True,
         )
-        self.check_source("finish-args: []\n", True)
+        self.check_source(f"finish-args: [{REQUIRED_PERSIST_LIST}]\n", True)
+
+    def test_source_rejects_ssh_auth_system_bus_devel_and_xdg_data(self):
+        for argument in (
+            '"--socket=ssh-auth"',
+            '"--socket", "ssh-auth"',
+            '"--system-talk-name=org.freedesktop.Accounts"',
+            '"--system-talk-name", "org.freedesktop.systemd1"',
+            '"--system-own-name=com.example.Daemon"',
+            '"--system-own-name", "com.example.Daemon"',
+            '"--allow=devel"',
+            '"--allow", "devel"',
+            '"--filesystem=xdg-data"',
+            '"--filesystem=xdg-data:ro"',
+            '"--filesystem=xdg-data/keyrings:ro"',
+            '"--filesystem", "xdg-data"',
+        ):
+            with self.subTest(argument=argument):
+                self.check_source(f"finish-args: [{REQUIRED_PERSIST_LIST}, {argument}]\n", False)
+        self.check_source(f'finish-args: [{REQUIRED_PERSIST_LIST}, "--allow=bluetooth"]\n', True)
+
+    def test_source_requires_all_persistent_directories(self):
+        for missing in REQUIRED_PERSIST:
+            with self.subTest(missing=missing):
+                present = ", ".join(
+                    f'"--persist={entry}"' for entry in REQUIRED_PERSIST if entry != missing
+                )
+                self.check_source(f"finish-args: [{present}]\n", False)
+        self.check_source("finish-args: []\n", False)
+        self.check_source(f"finish-args: [{REQUIRED_PERSIST_LIST}]\n", True)
 
     def test_launcher_local_bin_requires_app_private_persistence(self):
         launcher = 'export PATH="$HOME/.local/bin:$PATH"\n'
+        others = ", ".join(
+            f'"--persist={entry}"' for entry in REQUIRED_PERSIST if entry != ".local/bin"
+        )
         for manifest in (
-            "finish-args: [--persist=.local/bin]\n",
-            "finish-args: [--persist=./.local/bin/]\n",
-            "finish-args: [--persist, .local/bin]\n",
+            f"finish-args: [{others}, --persist=.local/bin]\n",
+            f"finish-args: [{others}, --persist=./.local/bin/]\n",
+            f"finish-args: [{others}, --persist, .local/bin]\n",
         ):
             with self.subTest(manifest=manifest):
                 self.check_source(manifest, True, launcher)
         for manifest in (
-            "finish-args: [--persist=.local]\n",
-            "finish-args: [--persist=.local/bin/tools]\n",
-            'finish-args: [--persist=.local/bin, "--filesystem=~/.local/bin"]\n',
+            f"finish-args: [{others}, --persist=.local]\n",
+            f"finish-args: [{others}, --persist=.local/bin/tools]\n",
+            f'finish-args: [{others}, --persist=.local/bin, "--filesystem=~/.local/bin"]\n',
         ):
             with self.subTest(manifest=manifest):
                 self.check_source(manifest, False, launcher)
@@ -225,6 +260,11 @@ class FlatpakSecurityTests(unittest.TestCase):
         ):
             with self.subTest(launcher=launcher):
                 self.check_source("finish-args: []\n", False, launcher)
+        self.check_source(
+            f"finish-args: [{REQUIRED_PERSIST_LIST}]\n",
+            False,
+            "#!/bin/bash\nflatpak-spawn --host bash\n",
+        )
 
 
 if __name__ == "__main__":
