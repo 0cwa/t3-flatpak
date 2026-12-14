@@ -27,6 +27,9 @@ async function fetchJson(url) {
 function compareVersions(a, b) {
   const pa = a.replace(/^v/, "").split(/[.p]/).map(Number);
   const pb = b.replace(/^v/, "").split(/[.p]/).map(Number);
+  if (pa.some(Number.isNaN) || pb.some(Number.isNaN)) {
+    fail(`Invalid numeric version comparison: ${a} vs ${b}`);
+  }
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
     const delta = (pa[i] || 0) - (pb[i] || 0);
     if (delta !== 0) return delta;

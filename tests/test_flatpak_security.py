@@ -30,25 +30,25 @@ class FlatpakSecurityTests(unittest.TestCase):
 
     def test_yaml_scalar_forms_cannot_hide_host_access(self):
         for source in (
-            'permission: &permission --filesystem=home\nfinish-args:\n  - *permission\n',
-            'finish-args:\n  - "--filesystem=\\x68ome"\n',
-            'finish-args:\n  - >-\n    --filesystem=home\n',
-            'finish-args: ["--filesystem=home:ro"]\n',
-            'defaults: &defaults {finish-args: ["--filesystem=home"]}\n<<: *defaults\n',
+            f'permission: &permission --filesystem=home\nfinish-args:\n  - *permission\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
+            f'finish-args:\n  - "--filesystem=\\x68ome"\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
+            f'finish-args:\n  - >-\n    --filesystem=home\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
+            f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem=home:ro"]\n',
+            f'defaults: &defaults {{finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem=home"]}}\n<<: *defaults\n',
         ):
             with self.subTest(source=source):
                 self.check_source(source, False)
 
     def test_wildcard_bus_names_and_split_arguments(self):
         for arguments in (
-            '["--talk-name=org.freedesktop.*"]',
-            '["--own-name=org.*"]',
-            '["--talk-name", "org.freedesktop.Flatpak"]',
-            '["--socket", "session-bus"]',
-            '["--filesystem", "home:ro"]',
+            '"--talk-name=org.freedesktop.*"',
+            '"--own-name=org.*"',
+            '"--talk-name", "org.freedesktop.Flatpak"',
+            '"--socket", "session-bus"',
+            '"--filesystem", "home:ro"',
         ):
             with self.subTest(arguments=arguments):
-                self.check_source(f"finish-args: {arguments}\n", False)
+                self.check_source(f"finish-args: [{REQUIRED_PERSIST_LIST}, {arguments}]\n", False)
 
     def test_device_grants_reject_all_but_allow_narrow_devices(self):
         for argument in (
@@ -64,12 +64,13 @@ class FlatpakSecurityTests(unittest.TestCase):
     def test_normalized_credential_paths_and_parent_grants(self):
         for path in (
             "~/./.ssh:ro", "~/.ssh/key:ro", "~/.ssh/../.gnupg:ro",
-            "~/.local:ro", "~/.config:ro", "xdg-config:ro",
+            "~/.local:ro", "~/.local/share:ro", "~/.local/share/keyrings:ro",
+            "~/.config:ro", "xdg-config:ro",
             "/home/alice/.ssh:ro", "/var/home/alice/.gnupg:ro", "/root/.ssh:ro",
             "//home/alice/.ssh:ro", "~/../alice/.ssh:ro", "xdg-config/../.ssh:ro",
         ):
             with self.subTest(path=path):
-                self.check_source(f'finish-args: ["--filesystem={path}"]\n', False)
+                self.check_source(f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem={path}"]\n', False)
 
     def test_host_pi_and_other_app_state_cannot_be_mounted(self):
         for path in (
@@ -80,7 +81,7 @@ class FlatpakSecurityTests(unittest.TestCase):
             "~/.t3:ro", "~/.codex:ro", "~/.claude:ro",
         ):
             with self.subTest(path=path):
-                self.check_source(f'finish-args: ["--filesystem={path}"]\n', False)
+                self.check_source(f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem={path}"]\n', False)
 
     def test_host_antigravity_state_cannot_be_mounted(self):
         for path in (
@@ -92,7 +93,7 @@ class FlatpakSecurityTests(unittest.TestCase):
             "~:ro", "home:ro", "/home/alice:ro", "/var/home/alice:ro",
         ):
             with self.subTest(path=path):
-                self.check_source(f'finish-args: ["--filesystem={path}"]\n', False)
+                self.check_source(f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem={path}"]\n', False)
         self.check_source(
             f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem=~/.gemini-public-project:ro"]\n',
             True,

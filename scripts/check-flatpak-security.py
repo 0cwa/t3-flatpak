@@ -83,7 +83,7 @@ def unsafe_filesystem(value):
 
     protected_paths = (
         "~/.ssh", "~/.gnupg", "~/.pi", "~/.gemini", "~/.t3", "~/.codex", "~/.claude",
-        "~/.local/bin", "~/.config/gnupg", "xdg-config/gnupg", "xdg-data",
+        "~/.local/bin", "~/.local/share", "~/.config/gnupg", "xdg-config/gnupg", "xdg-data",
     )
     # Reject a protected directory, its children, and a parent exposing it.
     return any(
@@ -198,10 +198,19 @@ def check_installed_permissions(permissions_path):
         if grant and unsafe_filesystem(grant):
             errors.append(f"unsafe default permission: --filesystem={grant}")
 
+    features = {feature for feature in context.get("features", "").split(";") if feature}
+    if "devel" in features:
+        errors.append("unsafe default permission: --allow=devel")
+
     if parser.has_section("Session Bus Policy"):
         for name, mode in parser["Session Bus Policy"].items():
             if includes_flatpak_bus_name(name) and mode != "none":
                 errors.append(f"unsafe session bus policy: {name}={mode}")
+
+    if parser.has_section("System Bus Policy"):
+        for name, mode in parser["System Bus Policy"].items():
+            if mode != "none":
+                errors.append(f"unsafe system bus policy: {name}={mode}")
 
     return errors
 

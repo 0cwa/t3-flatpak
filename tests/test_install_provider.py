@@ -38,6 +38,7 @@ class InstallProviderTest(unittest.TestCase):
         npm.chmod(0o755)
         self.env = {
             **os.environ,
+            "FLATPAK_ID": "com.t3tools.t3code",
             "HOME": str(self.home),
             "XDG_DATA_HOME": str(self.data),
             "XDG_CACHE_HOME": str(self.root / "cache"),

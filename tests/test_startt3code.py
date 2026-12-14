@@ -57,6 +57,7 @@ class StartT3CodeTests(unittest.TestCase):
             '}\n'
             'source "$T3_LAUNCHER" "$@"\n'
         )
+        self.capture_file.unlink(missing_ok=True)
         result = subprocess.run(
             ["bash", "-c", wrapper, "startt3code-test", *args],
             env=env,
