@@ -295,8 +295,13 @@ class AppImageUpdateWorkflowTests(unittest.TestCase):
         }
 
     def git(self, *args):
+        env = {
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": str(self.root / "gitconfig"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
         return subprocess.run(
-            ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+            ["git", *args], cwd=self.repo, env=env, check=True, capture_output=True, text=True
         ).stdout
 
     def run_script(self, script, succeeds=True):

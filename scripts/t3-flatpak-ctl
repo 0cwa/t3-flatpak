@@ -6,6 +6,7 @@ import configparser
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shlex
 import subprocess
@@ -470,8 +471,9 @@ def run_sandbox_probe(scope, check_ssh):
 
 def check_persistent_dirs(scope, status_data):
     configured = {
-        entry.rstrip("/")
+        posixpath.normpath(entry)
         for entry in status_data["next_launch_defaults"].get("persistent", [])
+        if entry
     }
     missing = [name for name in REQUIRED_PERSISTENT_DIRS if name not in configured]
     if missing:
@@ -654,7 +656,7 @@ def doctor(scope):
             "github_remote_protocol",
             "warning",
             f"gh is configured for https, so GitHub SSH origin remotes may fail for: {', '.join(github_ssh_repos)}",
-            'Run git config --global url."https://github.com/".insteadOf "git@github.com:" and --add "ssh://git@github.com/" inside the sandbox, or switch those remotes to HTTPS.',
+            'Run git config --global url."https://github.com/".insteadOf "git@github.com:" && git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/" inside the sandbox, or switch those remotes to HTTPS.',
         ))
     else:
         checks.append(make_check(

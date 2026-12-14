@@ -341,6 +341,22 @@ global.fetch = async (url) => {
         self.assertIn("503 Service Unavailable", result.stderr)
         self.assertEqual(self.manifest.read_text(), normal_manifest)
 
+    def test_rejects_downgrades_from_stale_upstream_feeds(self):
+        cases = (
+            ("Node.js", self.build_manifest(node_ver="v24.99.0")),
+            ("Git", self.build_manifest(git_ver="2.99.0")),
+            ("OpenSSH", self.build_manifest(openssh_ver="10.99p1")),
+        )
+        for label, manifest_text in cases:
+            with self.subTest(runtime=label):
+                self.output.unlink(missing_ok=True)
+                self.calls.unlink(missing_ok=True)
+                self.manifest.write_text(manifest_text)
+                result, _, _ = self.run_updater(self.default_routes())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{label} update would downgrade version", result.stderr)
+                self.assertEqual(self.manifest.read_text(), manifest_text)
+
 
 if __name__ == "__main__":
     unittest.main()

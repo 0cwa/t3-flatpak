@@ -289,7 +289,11 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(checks["github_remote_protocol"]["level"], "warning")
         self.assertIn("may fail", checks["github_remote_protocol"]["message"])
         self.assertIn("my-app", checks["github_remote_protocol"]["message"])
-        self.assertIn("insteadOf", checks["github_remote_protocol"]["fix"])
+        self.assertIn(
+            'git config --global url."https://github.com/".insteadOf "git@github.com:" '
+            '&& git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/"',
+            checks["github_remote_protocol"]["fix"],
+        )
         self.assertEqual(checks["running_build_stale"]["level"], "warning")
         self.assertEqual(checks["state_db_size"]["level"], "warning")
         self.assertNotIn("VACUUM", json_res.stdout.upper())
@@ -543,6 +547,119 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(data_present["state_db"]["size_bytes"], 4096)
         self.assertIsInstance(data_present["state_db"]["free_bytes"], int)
         self.assertGreaterEqual(data_present["state_db"]["free_bytes"], 0)
+
+        # Simulate os.statvfs raising OSError inside the probe.
+        ns = {}
+        exec(ctl.SANDBOX_PROBE, ns)
+        stdout = io.StringIO()
+        probe_env = {
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "HOME": str(sandbox_home),
+            "XDG_DATA_HOME": str(xdg_data),
+            "XDG_CONFIG_HOME": str(sandbox_home / ".config"),
+            "LC_ALL": "C",
+        }
+        with (
+            mock.patch.dict(os.environ, probe_env, clear=True),
+            mock.patch.object(sys, "argv", ["probe", "0"]),
+            mock.patch.object(os, "statvfs", side_effect=OSError("statvfs unsupported")),
+            contextlib.redirect_stdout(stdout),
+        ):
+            ns["main"]()
+        data_statvfs_err = json.loads(stdout.getvalue())
+        self.assertEqual(
+            data_statvfs_err["state_db"],
+            {"exists": True, "size_bytes": 4096, "free_bytes": None},
+        )
+
+    def test_doctor_state_db_missing_and_unknown_free_space(self):
+        self._set_doctor_permissions()
+        self._clear_running_instances()
+        for state_db, expected_snippet in (
+            ({"exists": False, "size_bytes": 0, "free_bytes": None}, "does not exist yet"),
+            ({"exists": True, "size_bytes": 4096, "free_bytes": None}, "4.0 KiB"),
+        ):
+            with self.subTest(state_db=state_db):
+                probe_data = self._base_probe_data(state_db=state_db)
+                with mock.patch.object(ctl, "run_sandbox_probe", return_value=(probe_data, None)):
+                    res = self.run_ctl("doctor", "--json", succeeds=True)
+                check = self._checks_by_id(json.loads(res.stdout))["state_db_size"]
+                self.assertEqual(check["level"], "info")
+                self.assertIn(expected_snippet, check["message"])
+                self.assertNotIn("free", check["message"])
+
+    def test_check_persistent_dirs_normalizes_paths(self):
+        status_data = {
+            "next_launch_defaults": {
+                "persistent": [
+                    "./.t3/",
+                    ".pi/",
+                    ".gemini",
+                    "./.codex",
+                    ".claude",
+                    ".ssh",
+                    "./.local/bin/",
+                ]
+            }
+        }
+        check = ctl.check_persistent_dirs("--user", status_data)
+        self.assertEqual(check["level"], "ok")
+
+    def test_sandbox_probe_flatpak_id_local_bin_persistence_guard(self):
+        sandbox_home = self.root / "sandbox-flatpak-id"
+        xdg_data = self.root / "xdg-data-flatpak-id"
+        bin_dir = self.root / "probe-bin-flatpak-id"
+        local_bin = sandbox_home / ".local" / "bin"
+        npm_bin = xdg_data / "npm-global" / "bin"
+        persisted = sandbox_home / ".var" / "app" / APP / ".local" / "bin"
+        for d in (sandbox_home, xdg_data, bin_dir, local_bin, npm_bin, persisted.parent):
+            d.mkdir(parents=True)
+
+        (local_bin / "codex").write_text("local-copy")
+        (local_bin / "codex").chmod(0o755)
+        (local_bin / "broken").symlink_to(sandbox_home / "missing-target")
+        (npm_bin / "codex").write_text("npm-copy")
+        (npm_bin / "codex").chmod(0o755)
+
+        # Persisted (--persist=.local/bin): samefile is True, so ~/.local/bin is scanned.
+        persisted.symlink_to(local_bin)
+        data_persisted, _ = self._run_probe_script(
+            sandbox_home, xdg_data, bin_dir, extra_env={"FLATPAK_ID": APP}
+        )
+        self.assertEqual(data_persisted["shadowed"], ["codex"])
+        self.assertEqual(
+            [item["name"] for item in data_persisted["broken_links"]],
+            ["broken"],
+        )
+
+        # Non-persisted (--filesystem=home): samefile is False, so host ~/.local/bin is skipped.
+        persisted.unlink()
+        persisted.mkdir()
+        data_home_override, _ = self._run_probe_script(
+            sandbox_home, xdg_data, bin_dir, extra_env={"FLATPAK_ID": APP}
+        )
+        self.assertEqual(data_home_override["shadowed"], [])
+        self.assertEqual(data_home_override["broken_links"], [])
+
+    def test_sandbox_probe_is_github_ssh_url_edge_cases(self):
+        ns = {}
+        exec(ctl.SANDBOX_PROBE, ns)
+        is_github_ssh_url = ns["is_github_ssh_url"]
+        for url, expected in (
+            ("git@github.com:owner/repo.git", True),
+            ("  GIT@GITHUB.COM:Owner/Repo.git\n", True),
+            ("ssh://git@github.com/owner/repo.git", True),
+            ("ssh://git@github.com:22/owner/repo.git", True),
+            ("ssh://github.com/owner/repo.git", True),
+            ("https://github.com/owner/repo.git", False),
+            ("git@github.com.evil.example:owner/repo.git", False),
+            ("ssh://git@github.com.evil.example/owner/repo.git", False),
+            ("ssh://git@notgithub.com/owner/repo.git", False),
+            ("git@gitlab.com:owner/repo.git", False),
+            ("", False),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(is_github_ssh_url(url), expected)
 
 
 if __name__ == "__main__":

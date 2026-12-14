@@ -43,15 +43,21 @@ export PATH="$NPM_CONFIG_PREFIX/bin:/app/bin:$PATH"
 
 private_bin="$HOME/.local/bin/$binary"
 npm_bin="$NPM_CONFIG_PREFIX/bin/$binary"
-if [[ -x "$private_bin" ]]; then
+app_local_bin="$HOME/.var/app/${FLATPAK_ID:-com.t3tools.t3code}/.local/bin"
+if [[ "$HOME/.local/bin" -ef "$app_local_bin" && -x "$private_bin" ]]; then
   # Compare the link destination, not its final executable: two independent
   # links to a legacy release diverge when npm replaces only its own link.
-  private_link="$(readlink -- "$private_bin" 2>/dev/null || true)"
-  if [[ "$private_link" != /* ]]; then
-    private_link="$(dirname -- "$private_bin")/$private_link"
+  private_destination=""
+  if [[ -L "$private_bin" ]]; then
+    private_link="$(readlink -- "$private_bin" 2>/dev/null || true)"
+    if [[ "$private_link" != /* ]]; then
+      private_link="$(dirname -- "$private_bin")/$private_link"
+    fi
+    private_dir="$(realpath -m -- "$(dirname -- "$private_link")")"
+    private_destination="${private_dir%/}/$(basename -- "$private_link")"
   fi
-  private_destination="$(realpath -ms -- "$private_link")"
-  npm_destination="$(realpath -ms -- "$npm_bin")"
+  npm_dir="$(realpath -m -- "$(dirname -- "$npm_bin")")"
+  npm_destination="${npm_dir%/}/$(basename -- "$npm_bin")"
   if [[ ! -L "$private_bin" || "$private_destination" != "$npm_destination" ]]; then
     printf '%s updates would install to %s, but T3 Code selects %s first.\n' "$label" "$npm_bin" "$private_bin" >&2
     printf 'To use npm-installed %s (including one-click updates in T3 Code), remove %s and clear any custom binary path for %s in Settings > Providers, then rerun this command.\n' "$label" "$private_bin" "$label" >&2

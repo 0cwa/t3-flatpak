@@ -370,17 +370,20 @@ PR_WATCH_COMPLETION_REPLACEMENTS = (
 MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
     (
         re.compile(
-            rf'(?P<owed>{IDENTIFIER})=!(?P<gateFailed>{IDENTIFIER})&&(?P<known>{IDENTIFIER})\.length>0\?'
+            rf'(?P<prefix>(?P<gateFailed>{IDENTIFIER})={IDENTIFIER}\.some\((?P<isFailed>{IDENTIFIER})\),'
+            rf'(?P<newGate>{IDENTIFIER})={IDENTIFIER}\.some\((?P<c0>{IDENTIFIER})=>!(?P<known>{IDENTIFIER})\.includes\((?P=c0)\)\),)'
+            rf'(?P<owed>{IDENTIFIER})=!(?P=gateFailed)&&(?P=known)\.length>0\?'
             rf'(?P<checks>{IDENTIFIER})\.filter\((?P<c1>{IDENTIFIER})=>(?P=c1)\.required!==!0&&'
             rf'(?P<owedChecks>{IDENTIFIER})\.includes\((?P=c1)\.name\)\)\.map\((?P<c2>{IDENTIFIER})=>(?P=c2)\.name\):\[\],'
             rf'(?P<settled>{IDENTIFIER})=(?P<failed>{IDENTIFIER})\.length===0&&(?P<awaiting>{IDENTIFIER})\.length===0&&'
             rf'(?P=checks)\.every\((?P<c3>{IDENTIFIER})=>(?P=c3)\.status!==(?P<q1>["\'`])pending(?P=q1)\);'
-            rf'if\((?P=owedChecks)=(?P=owed),(?P<passedNow>{IDENTIFIER})&&\((?P=known)\.length===0\|\|(?P<newGate>{IDENTIFIER})\)\)'
+            rf'if\((?P=owedChecks)=(?P=owed),(?P<passedNow>{IDENTIFIER})&&\((?P=known)\.length===0\|\|(?P=newGate)\)\)'
             r'(?P<passedBranch>[^;]+);'
             rf'else if\((?P=settled)&&(?P=owed)\.length>0\)(?P<changes>{IDENTIFIER})\.push\(\{{'
             r'kind:(?P<q2>["\'`])checks-passed(?P=q2),count:(?P=checks)\.length,required:!1\}\),(?P=owedChecks)=\[\];'
         ),
         lambda match: (
+            f'{match["prefix"]}'
             f'{match["settled"]}={match["owedChecks"]}.length>0&&{match["owedChecks"]}.every(__name=>{{'
             f'let __matching={match["checks"]}.filter(__check=>__check.name===__name);'
             f'return __matching.length>0&&__matching.every(__check=>'
@@ -390,7 +393,7 @@ MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
             f'else if({match["passedNow"]}&&{match["settled"]})'
             f'{match["changes"]}.push({{kind:"remaining-checks-finished",'
             f'checks:{match["checks"]}.filter(__check=>'
-            f'{match["owedChecks"]}.includes(__check.name)||isFailedCheck(__check))}}),'
+            f'{match["owedChecks"]}.includes(__check.name)||{match["isFailed"]}(__check))}}),'
             f'{match["owedChecks"]}=[];'
         ),
     ),
