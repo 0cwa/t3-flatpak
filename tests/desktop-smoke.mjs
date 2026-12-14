@@ -46,9 +46,9 @@ function terminalLogBytes() {
   }
 }
 async function runTerminalCommand(cdp, command, marker, priorBytes) {
-  await waitFor(() => cdp.eval('Boolean(document.querySelector("[aria-label=\\"Toggle terminal drawer\\"]"))'), 'terminal drawer toggle');
-  if (!await cdp.eval('Boolean(document.querySelector("[aria-label=\\"Terminal input\\"]"))')) {
-    await click(cdp, '[aria-label="Toggle terminal drawer"]');
+  await waitFor(() => cdp.eval('Boolean(document.querySelector("[aria-label=\\"Toggle terminal drawer\\"]:not(:disabled)"))'), 'terminal drawer toggle');
+  if (await cdp.eval('document.querySelector("[aria-label=\\"Toggle terminal drawer\\"]").getAttribute("aria-pressed") !== "true"')) {
+    await click(cdp, '[aria-label="Toggle terminal drawer"]:not(:disabled)');
   }
   await waitFor(() => cdp.eval('Boolean(document.querySelector("[aria-label=\\"Terminal input\\"]"))'), 'terminal input');
   await waitFor(() => terminalLogBytes() > priorBytes, 'terminal shell');

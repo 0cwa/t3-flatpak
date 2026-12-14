@@ -200,11 +200,12 @@ PY
 local_bin_dir="$HOME/.var/app/$app/.local/bin"
 mkdir -p -- "$local_bin_dir"
 broken_link_name="t3-ci-broken-link-${BASHPID}-${RANDOM}"
-broken_link_path="$local_bin_dir/$broken_link_name"
-if [[ -e "$broken_link_path" || -L "$broken_link_path" ]]; then
-    echo "Temporary broken-link fixture already exists: $broken_link_path" >&2
+broken_link_candidate="$local_bin_dir/$broken_link_name"
+if [[ -e "$broken_link_candidate" || -L "$broken_link_candidate" ]]; then
+    echo "Temporary broken-link fixture already exists: $broken_link_candidate" >&2
     exit 1
 fi
+broken_link_path="$broken_link_candidate"
 ln -s /nonexistent/t3-ci-broken-target "$broken_link_path"
 doctor_broken_status=0
 if python3 "$repo_root/scripts/t3-flatpak-ctl" doctor --json > "$test_root/ctl-doctor-broken.json"; then
@@ -238,11 +239,12 @@ fi
 [[ "$provider_invalid_status" == 2 ]]
 grep -Fq 'usage: t3code-install-provider' "$test_root/provider-invalid"
 
-shadow_codex_path="$local_bin_dir/codex"
-if [[ -e "$shadow_codex_path" || -L "$shadow_codex_path" ]]; then
-    echo "Synthetic provider shadow path already exists: $shadow_codex_path" >&2
+shadow_codex_candidate="$local_bin_dir/codex"
+if [[ -e "$shadow_codex_candidate" || -L "$shadow_codex_candidate" ]]; then
+    echo "Synthetic provider shadow path already exists: $shadow_codex_candidate" >&2
     exit 1
 fi
+shadow_codex_path="$shadow_codex_candidate"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$shadow_codex_path"
 chmod +x -- "$shadow_codex_path"
 provider_shadow_status=0
@@ -296,14 +298,17 @@ cat > "$import_hub_entry" <<'JS'
 import { pathToFileURL } from "node:url";
 await import(pathToFileURL(process.env.T3_HUB_CHECK_MODULE).href);
 JS
-flatpak run --user --filesystem="$repo_root:ro" --filesystem="$test_root:rw" \
+if ! flatpak run --user --filesystem="$repo_root:ro" --filesystem="$test_root:rw" \
     --unset-env=T3_TEST_APPLY_ANDROID_HUB_PATCH \
     --env="T3_TEST_SCRATCH=$test_root/hub-scratch" \
     --env="T3_HUB_CHECK_MODULE=$tests_dir/check-android-device-hub.mjs" \
     --command=/app/bin/node "$app" \
     --import /app/lib/t3-android/device-hub.mjs \
     "$import_hub_entry" "$hub_entry" \
-    2>"$test_root/hub-import-stderr"
+    2>"$test_root/hub-import-stderr"; then
+    cat "$test_root/hub-import-stderr" >&2
+    exit 1
+fi
 if grep -Fq 'T3 Flatpak:' "$test_root/hub-import-stderr"; then
     cat "$test_root/hub-import-stderr" >&2
     echo 'Unexpected device-hub preload skip warning during --import check.' >&2

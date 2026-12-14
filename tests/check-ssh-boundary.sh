@@ -120,7 +120,7 @@ host_pwd=$(flatpak run --user --talk-name=org.freedesktop.Flatpak --command=sh "
     "$XDG_DATA_HOME/npm-global/bin/host-exec" pwd
 ')
 expected_t3_dir=$(realpath -- "$HOME/.var/app/$app/.t3")
-if [[ -z "$host_pwd" || "$(realpath -- "$host_pwd")" != "$expected_t3_dir" ]]; then
+if [[ -z "$host_pwd" || ! -d "$host_pwd" || "$(realpath -- "$host_pwd")" != "$expected_t3_dir" ]]; then
     echo "host-exec pwd returned '$host_pwd'; expected '$expected_t3_dir'" >&2
     exit 1
 fi
