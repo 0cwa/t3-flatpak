@@ -38,19 +38,32 @@ async function close({child, cdp}) {
   check(code === 0, `App exited with status ${code}`);
   cdp.ws.close();
 }
+function terminalLogBytes() {
+  try {
+    return readdirSync(join(data, 'logs/terminals')).reduce((total, f) => total + readFileSync(join(data, 'logs/terminals', f)).length, 0);
+  } catch {
+    return 0;
+  }
+}
+async function runTerminalCommand(cdp, command, marker, priorBytes) {
+  await waitFor(() => cdp.eval('Boolean(document.querySelector("[aria-label=\\"Toggle terminal drawer\\"]"))'), 'terminal drawer toggle');
+  if (!await cdp.eval('Boolean(document.querySelector("[aria-label=\\"Terminal input\\"]"))')) {
+    await click(cdp, '[aria-label="Toggle terminal drawer"]');
+  }
+  await waitFor(() => cdp.eval('Boolean(document.querySelector("[aria-label=\\"Terminal input\\"]"))'), 'terminal input');
+  await waitFor(() => terminalLogBytes() > priorBytes, 'terminal shell');
+  execFileSync('xdotool', ['search', '--onlyvisible', '--name', 'T3 Code', 'windowfocus']);
+  await cdp.eval('document.querySelector("[aria-label=\\"Terminal input\\"]").focus()');
+  // The output marker differs from the typed command, so echo alone cannot pass.
+  execFileSync('xdotool', ['type', '--clearmodifiers', command]);
+  execFileSync('xdotool', ['key', 'Return']);
+  await waitFor(() => { try { return readdirSync(join(data, 'logs/terminals')).some(f => readFileSync(join(data, 'logs/terminals', f), 'utf8').includes(marker)); } catch { return false; } }, `terminal command output (${marker})`);
+}
 async function main() {
   let run = await launch();
   await clickText(run.cdp, 'Start without an agent');
   await clickText(run.cdp, 'Start without a project');
-  await click(run.cdp, '[aria-label="Toggle terminal drawer"]');
-  await waitFor(() => run.cdp.eval('Boolean(document.querySelector("[aria-label=\\"Terminal input\\"]"))'), 'terminal input');
-  await waitFor(() => { try { return readdirSync(join(data, 'logs/terminals')).some(f => readFileSync(join(data, 'logs/terminals', f)).length > 0); } catch { return false; } }, 'terminal shell');
-  execFileSync('xdotool', ['search', '--onlyvisible', '--name', 'T3 Code', 'windowfocus']);
-  await run.cdp.eval('document.querySelector("[aria-label=\\"Terminal input\\"]").focus()');
-  // The output marker differs from the typed command, so echo alone cannot pass.
-  execFileSync('xdotool', ['type', '--clearmodifiers', "printf 'ISSUE30_%s\\n' TERMINAL_OK"]);
-  execFileSync('xdotool', ['key', 'Return']);
-  await waitFor(() => { try { return readdirSync(join(data, 'logs/terminals')).some(f => readFileSync(join(data, 'logs/terminals', f), 'utf8').includes('ISSUE30_TERMINAL_OK')); } catch { return false; } }, 'terminal command output');
+  await runTerminalCommand(run.cdp, "printf 'ISSUE30_%s\\n' TERMINAL_OK", 'ISSUE30_TERMINAL_OK', 0);
   await click(run.cdp, '[aria-label="Settings"]');
   await click(run.cdp, '[aria-label="In-app notifications"]');
   await waitFor(() => JSON.parse(readFileSync(join(data, 'client-settings.json'))).inAppNotificationsEnabled === true, 'saved setting');
@@ -68,8 +81,17 @@ async function main() {
   await click(run.cdp, '[aria-label="Settings"]');
   await waitFor(() => run.cdp.eval('Boolean(document.querySelector("[aria-label=\\"In-app notifications\\"]"))'), 'settings switch');
   check(await run.cdp.eval('document.querySelector("[aria-label=\\"In-app notifications\\"]").getAttribute("aria-checked")') === 'true', 'Setting did not survive upgrade');
+  await click(run.cdp, '[aria-label="In-app notifications"]');
+  await waitFor(() => JSON.parse(readFileSync(join(data, 'client-settings.json'))).inAppNotificationsEnabled === false, 'candidate saved setting');
   await close(run);
-  console.log('Desktop launch, terminal, restart and upgrade passed');
+  const priorTerminalBytes = terminalLogBytes();
+  run = await launch();
+  await runTerminalCommand(run.cdp, "printf 'CANDIDATE_%s\\n' TERMINAL_OK", 'CANDIDATE_TERMINAL_OK', priorTerminalBytes);
+  await click(run.cdp, '[aria-label="Settings"]');
+  await waitFor(() => run.cdp.eval('Boolean(document.querySelector("[aria-label=\\"In-app notifications\\"]"))'), 'candidate settings switch');
+  check(await run.cdp.eval('document.querySelector("[aria-label=\\"In-app notifications\\"]").getAttribute("aria-checked")') === 'false', 'Candidate setting did not survive restart');
+  await close(run);
+  console.log('Desktop launch, terminal, restart, upgrade and candidate verification passed');
 }
 try { await main(); } catch (error) {
   console.error(error);

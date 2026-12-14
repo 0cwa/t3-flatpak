@@ -42,7 +42,13 @@ cleanup() {
     for dir in "${persist_dirs[@]}"; do
         rm -rf -- "$app_root/$dir/$fixture_id"
     done
-    rm -rf -- "$pi_backing" "$app_root/.claude/$fixture_id-claude-config" "$app_root/data/npm-global/$fixture_id"
+    rm -rf -- "$pi_backing" "$app_root/.claude/$fixture_id-claude-config" \
+        "$app_root/data/npm-global/$fixture_id" "$app_root/cache/npm/$fixture_id"
+    if [[ -f "$app_root/.local/state/bash/history" ]]; then
+        grep -Fvx "histfile-marker-$fixture_name" "$app_root/.local/state/bash/history" \
+            > "$fixture_root/history.clean" || true
+        mv -f -- "$fixture_root/history.clean" "$app_root/.local/state/bash/history"
+    fi
     if [[ -f "$app_root/config/git/config" ]] && command -v git >/dev/null 2>&1; then
         git config --file "$app_root/config/git/config" --remove-section "$git_section" 2>/dev/null || true
     fi
@@ -69,12 +75,27 @@ flatpak run --user --command=bash "$app" -ec '
         exit 1
     fi
 
-    unset CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL ANDROID_HOME ANDROID_SDK_ROOT ANDROID_USER_HOME ANDROID_AVD_HOME HISTFILE
+    unset CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL ANDROID_HOME ANDROID_SDK_ROOT ANDROID_USER_HOME ANDROID_AVD_HOME HISTFILE NPM_CONFIG_CACHE TMPDIR
     zypak-wrapper() { :; }
     source /app/bin/startt3code
 
     test -n "${CLAUDE_CONFIG_DIR:-}"
     test -n "${NPM_CONFIG_PREFIX:-}"
+    test -n "${NPM_CONFIG_CACHE:-}"
+    test -n "${HISTFILE:-}"
+    test -n "${TMPDIR:-}"
+    test -d "$TMPDIR"
+    test -w "$TMPDIR"
+    test ! -L "$TMPDIR"
+    test "$TMPDIR" = "$(realpath -- "$TMPDIR")"
+    test "$HOME/.local/bin" -ef "$HOME/.var/app/com.t3tools.t3code/.local/bin"
+    case ":$PATH:" in
+        *":$HOME/.local/bin:$NPM_CONFIG_PREFIX/bin:"*|*":$HOME/.local/bin:"*":$NPM_CONFIG_PREFIX/bin:"*) ;;
+        *)
+            echo "Expected ~/.local/bin to precede npm-global/bin on PATH: $PATH" >&2
+            exit 1
+            ;;
+    esac
 
     umask 077
     for dir in "${persist_dirs[@]}"; do
@@ -100,6 +121,11 @@ flatpak run --user --command=bash "$app" -ec '
     mkdir -p "$NPM_CONFIG_PREFIX/$fixture_id"
     printf "%s\n" "npm-prefix-$fixture_name" > "$NPM_CONFIG_PREFIX/$fixture_id/marker.txt"
 
+    mkdir -p "$NPM_CONFIG_CACHE/$fixture_id"
+    printf "%s\n" "npm-cache-$fixture_name" > "$NPM_CONFIG_CACHE/$fixture_id/marker.txt"
+
+    printf "%s\n" "histfile-marker-$fixture_name" >> "$HISTFILE"
+
     printf "%s\n" "ephemeral-$fixture_name" > "$HOME/$fixture_id-control"
     test -f "$HOME/$fixture_id-control"
 ' bash "$fixture_name" "$fixture_id" "$host_pi_canary" "$git_key" "${persist_dirs[@]}"
@@ -122,6 +148,9 @@ fi
 test "$(stat -c '%a' "$pi_backing/auth.json")" = 600
 test -f "$app_root/.claude/$fixture_id-claude-config/claude.json"
 test -f "$app_root/data/npm-global/$fixture_id/marker.txt"
+test -f "$app_root/cache/npm/$fixture_id/marker.txt"
+test ! -e "$HOME/.cache/npm/$fixture_id"
+grep -Fqx "histfile-marker-$fixture_name" "$app_root/.local/state/bash/history"
 test -f "$app_root/config/git/config"
 if command -v git >/dev/null 2>&1; then
     test "$(git config --file "$app_root/config/git/config" --get "$git_key")" = "git-value-$fixture_name"
@@ -150,9 +179,21 @@ flatpak run --user --command=bash "$app" -ec '
         exit 1
     fi
 
-    unset CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL ANDROID_HOME ANDROID_SDK_ROOT ANDROID_USER_HOME ANDROID_AVD_HOME HISTFILE
+    unset CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL ANDROID_HOME ANDROID_SDK_ROOT ANDROID_USER_HOME ANDROID_AVD_HOME HISTFILE NPM_CONFIG_CACHE TMPDIR
     zypak-wrapper() { :; }
     source /app/bin/startt3code
+
+    test -d "$TMPDIR"
+    test -w "$TMPDIR"
+    test ! -L "$TMPDIR"
+    test "$TMPDIR" = "$(realpath -- "$TMPDIR")"
+    case ":$PATH:" in
+        *":$HOME/.local/bin:$NPM_CONFIG_PREFIX/bin:"*|*":$HOME/.local/bin:"*":$NPM_CONFIG_PREFIX/bin:"*) ;;
+        *)
+            echo "Expected ~/.local/bin to precede npm-global/bin on PATH after restart: $PATH" >&2
+            exit 1
+            ;;
+    esac
 
     for dir in "${persist_dirs[@]}"; do
         test "$(cat "$HOME/$dir/$fixture_id/marker.txt")" = "persisted-$dir-$fixture_name"
@@ -167,6 +208,8 @@ flatpak run --user --command=bash "$app" -ec '
     test "$(/app/bin/git config --global --get "$git_key")" = "git-value-$fixture_name"
     test "$(cat "$CLAUDE_CONFIG_DIR/$fixture_id-claude-config/claude.json")" = "claude-config-$fixture_name"
     test "$(cat "$NPM_CONFIG_PREFIX/$fixture_id/marker.txt")" = "npm-prefix-$fixture_name"
+    test "$(cat "$NPM_CONFIG_CACHE/$fixture_id/marker.txt")" = "npm-cache-$fixture_name"
+    grep -Fqx "histfile-marker-$fixture_name" "$HISTFILE"
 ' bash "$fixture_name" "$fixture_id" "$host_pi_canary" "$git_key" "${persist_dirs[@]}"
 
 printf '%s\n' 'App-private persisted directories, launcher-steered state, and ephemeral $HOME wipe checks passed.'
