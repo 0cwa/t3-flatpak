@@ -465,8 +465,10 @@ test("launch redirects /run/flatpak ephemeral --user-data-dir to /tmp/t3-ephemer
     );
     assert.equal(await exitDone, 0);
     assert(spawned.args.includes(`--sandbox-expose-path-ro=${realBrowserDir}`));
-    assert(spawned.args.includes(`--sandbox-expose-path=${realTransferDir}`));
-    assert(!spawned.args.some((arg) => arg.startsWith("--sandbox-expose-path=/run/flatpak")));
+    assert.deepEqual(
+      spawned.args.filter((arg) => arg.startsWith("--sandbox-expose-path=")),
+      [`--sandbox-expose-path=${realTransferDir}`],
+    );
     assert(spawned.args.includes("--user-data-dir=/tmp/t3-ephemeral-profile"));
   } finally {
     await fs.rm(root, { recursive: true, force: true });
@@ -476,12 +478,17 @@ test("launch redirects /run/flatpak ephemeral --user-data-dir to /tmp/t3-ephemer
 // --- preview/supervisor.mjs ---
 
 test("supervisor terminates child cleanly when fd 5 pipe closes", async () => {
+  const root = await makeScratchRoot("t3-supervisor-");
   const supervisorSource = await fs.readFile(SUPERVISOR_URL, "utf8");
   const childScript = 'console.log("ready"); setInterval(() => {}, 1000);';
+  const runtimeDir = path.join(root, "run");
   const child = spawn(
     process.execPath,
     ["--input-type=module", "--eval", supervisorSource, "--", process.execPath, "-e", childScript],
-    { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe"] },
+    {
+      stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe"],
+      env: { ...process.env, XDG_RUNTIME_DIR: runtimeDir },
+    },
   );
   let stdout = "";
   let stderr = "";
@@ -489,17 +496,32 @@ test("supervisor terminates child cleanly when fd 5 pipe closes", async () => {
   const exited = new Promise((resolve) => {
     child.on("exit", (code, signal) => resolve({ code, signal }));
   });
-  await new Promise((resolve, reject) => {
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-      if (stdout.includes("ready")) resolve();
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timed out waiting for supervisor ready; stderr=${stderr}`)), 10_000);
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+        if (stdout.includes("ready")) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.on("exit", (code, signal) => {
+        clearTimeout(timer);
+        reject(new Error(`Exited before ready: code=${code} signal=${signal} stderr=${stderr}`));
+      });
     });
-    child.on("exit", (code, signal) => reject(new Error(`Exited before ready: code=${code} signal=${signal} stderr=${stderr}`)));
-  });
-  child.stdio[5].destroy();
-  const result = await exited;
-  assert.equal(result.signal, null, stderr);
-  assert.equal(result.code, 128 + os.constants.signals.SIGTERM, stderr);
+    child.stdio[5].destroy();
+    const result = await exited;
+    assert.equal(result.signal, null, stderr);
+    assert.equal(result.code, 128 + os.constants.signals.SIGTERM, stderr);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await exited;
+    }
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });
 
 // --- preview/paths.mjs ---

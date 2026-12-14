@@ -54,7 +54,11 @@ export async function parent(
     ephemeralProfile = contains("/run/flatpak", visibleProfile);
   }
   const visibleTransfer = transfer ? exposedPath(transfer) : undefined;
-  const exposed = [path.dirname(visibleExecutable), visibleProfile, ...(visibleTransfer ? [visibleTransfer] : [])];
+  if (visibleTransfer && !path.basename(visibleTransfer).startsWith("t3-preview-transfer-")) {
+    throw new Error("Invalid transfer directory.");
+  }
+  const effectiveProfile = ephemeralProfile ? EPHEMERAL_PROFILE : visibleProfile;
+  const exposed = [path.dirname(visibleExecutable), effectiveProfile, ...(visibleTransfer ? [visibleTransfer] : [])];
   for (let a = 0; a < exposed.length; a++) {
     for (let b = a + 1; b < exposed.length; b++) {
       if (contains(exposed[a], exposed[b]) || contains(exposed[b], exposed[a])) {
@@ -66,7 +70,7 @@ export async function parent(
     throw new Error("Unsupported preview isolation option.");
   }
   const chromeArgs = args.filter((arg) => !arg.startsWith("--t3-") && !arg.startsWith("--user-data-dir="));
-  chromeArgs.push(`--user-data-dir=${ephemeralProfile ? EPHEMERAL_PROFILE : visibleProfile}`);
+  chromeArgs.push(`--user-data-dir=${effectiveProfile}`);
   const command = [
     "--sandbox", "--clear-env", "--watch-bus", "--directory=/",
     `--sandbox-expose-path-ro=${path.dirname(visibleExecutable)}`,

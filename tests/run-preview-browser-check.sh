@@ -88,6 +88,6 @@ browser=$(realpath -- "$browser")
 flatpak run --user --app-path="$test_root/app" --sandbox --session-bus --share=network \
     --no-talk-name=org.freedesktop.Flatpak \
     --filesystem="$test_root" --filesystem="$(dirname -- "$browser"):ro" \
-    --env=ELECTRON_RUN_AS_NODE=1 \
+    --env=XDG_CACHE_HOME="$test_root/cache" --env=ELECTRON_RUN_AS_NODE=1 \
     --command=/app/bin/t3code/t3code com.t3tools.t3code \
     "$test_root/check.mjs" "$test_root/state" "$browser"

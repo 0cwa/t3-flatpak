@@ -11,8 +11,9 @@ const wrappers = new WeakMap();
 const remove = (directory) => fsp.rm(directory, { recursive: true, force: true });
 
 async function createTransferDirectory() {
-  if (process.env.XDG_CACHE_HOME) {
-    const base = path.join(process.env.XDG_CACHE_HOME, "t3-preview-transfer");
+  const cacheHome = process.env.XDG_CACHE_HOME;
+  if (cacheHome && path.isAbsolute(cacheHome)) {
+    const base = path.join(cacheHome, "t3-preview-transfer");
     await fsp.mkdir(base, { recursive: true, mode: 0o700 });
     return fsp.mkdtemp(path.join(base, "t3-preview-transfer-"));
   }

@@ -4,10 +4,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchDeviceHub } from "../android/device-hub.mjs";
 
-const REPO_ROOT = path.resolve(new URL("..", import.meta.url).pathname);
+const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 async function captureWarnings(fn) {
   const warnings = [];
@@ -110,7 +110,7 @@ test("android/device-hub.mjs reviewed version matches REVIEWED_EXPO_DEVICE_HUB_V
     fs.readFile(path.join(REPO_ROOT, "android/device-hub.mjs"), "utf8"),
     fs.readFile(path.join(REPO_ROOT, "scripts/patch-preview-browser.py"), "utf8"),
   ]);
-  const hubMatch = deviceHubSource.match(/^\/\/ expo-device-hub ([0-9]+\.[0-9]+\.[0-9]+)\b/m);
+  const hubMatch = deviceHubSource.match(/^\/\/ expo-device-hub ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\b/m);
   const pyMatch = patchScriptSource.match(/^REVIEWED_EXPO_DEVICE_HUB_VERSION = "([^"]+)"/m);
   assert(hubMatch, "Missing reviewed expo-device-hub version comment in android/device-hub.mjs");
   assert(pyMatch, "Missing REVIEWED_EXPO_DEVICE_HUB_VERSION in scripts/patch-preview-browser.py");
