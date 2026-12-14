@@ -9,7 +9,11 @@ if [[ $# != 1 || ${T3_DISPOSABLE_ACCOUNT:-} != 1 ]]; then
 fi
 bundle=$(realpath -- "$1")
 [[ -f "$bundle" ]]
-for tool in flatpak ssh-agent ssh-keygen ssh-add python3; do
+tests_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ ${T3_SSH_BOUNDARY_PORTAL_READY:-} != 1 ]]; then
+    exec bash "$tests_dir/with-flatpak-portal.sh" env T3_SSH_BOUNDARY_PORTAL_READY=1 bash "$0" "$bundle"
+fi
+for tool in flatpak gdbus ssh-agent ssh-keygen ssh-add python3; do
     command -v "$tool" >/dev/null
 done
 
@@ -17,9 +21,14 @@ test_root=$(mktemp -d)
 canaries=()
 created_dirs=()
 agent_pid=""
+session_helper_pid=""
 installed_shim=""
 cleanup() {
     if [[ -n "$agent_pid" ]]; then kill "$agent_pid" 2>/dev/null || true; fi
+    if [[ -n "$session_helper_pid" ]]; then
+        kill "$session_helper_pid" 2>/dev/null || true
+        wait "$session_helper_pid" 2>/dev/null || true
+    fi
     if [[ -n "$installed_shim" ]]; then rm -f -- "$installed_shim"; fi
     for path in "${canaries[@]}"; do rm -f -- "$path"; done
     for path in "${created_dirs[@]}"; do rmdir -- "$path" 2>/dev/null || true; done
@@ -57,13 +66,64 @@ fi
 installed_shim="$host_exec"
 flatpak run --user --command=t3code-install-host-exec "$app"
 test -x "$host_exec"
+
+# Refuses to overwrite an existing shim without --replace, and updates with --replace.
+printf '#!/usr/bin/env bash\necho custom-shim\n' > "$host_exec"
+refusal_output=""
+if refusal_output=$(flatpak run --user --command=t3code-install-host-exec "$app" 2>&1); then
+    echo 't3code-install-host-exec unexpectedly overwrote an existing shim without --replace' >&2
+    exit 1
+fi
+grep -Fq -- '--replace' <<< "$refusal_output"
+grep -Fq 'custom-shim' "$host_exec"
+flatpak run --user --command=t3code-install-host-exec "$app" --replace
+test -x "$host_exec"
 flatpak run --user --command=sh "$app" -ec '
-    shim="$XDG_DATA_HOME/npm-global/bin/host-exec"
-    cmp "$shim" /app/lib/t3-host-exec/host-exec
-    if "$shim" true; then
-        echo "Host execution unexpectedly available by default" >&2
+    cmp "$XDG_DATA_HOME/npm-global/bin/host-exec" /app/lib/t3-host-exec/host-exec
+'
+
+# Ensure org.freedesktop.Flatpak is reachable on the live session bus so both
+# default denial and opt-in host-path translation exercise the real portal.
+if ! gdbus call --session --dest org.freedesktop.Flatpak \
+    --object-path /org/freedesktop/Flatpak/Development \
+    --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+    for helper in /app/libexec/flatpak-session-helper /usr/libexec/flatpak-session-helper /usr/lib/flatpak/flatpak-session-helper; do
+        if [[ -x "$helper" ]]; then
+            "$helper" &
+            session_helper_pid=$!
+            break
+        fi
+    done
+    if [[ -z "$session_helper_pid" ]]; then
+        echo 'The test host has no Flatpak session helper executable.' >&2
         exit 1
-    fi'
+    fi
+    gdbus wait --session --timeout 10 org.freedesktop.Flatpak
+fi
+
+# Without --talk-name=org.freedesktop.Flatpak, host-exec must fail with portal/permission denial.
+denial_output=""
+if denial_output=$(flatpak run --user --command=sh "$app" -ec '
+    "$XDG_DATA_HOME/npm-global/bin/host-exec" true
+' 2>&1); then
+    echo 'Host execution unexpectedly available by default' >&2
+    exit 1
+fi
+if ! printf '%s\n' "$denial_output" | grep -Eiq 'portal call failed|org\.freedesktop\.Flatpak|ServiceUnknown|AccessDenied|not allowed'; then
+    echo "host-exec failed without indicating portal/permission denial: $denial_output" >&2
+    exit 1
+fi
+
+# Opt-in --talk-name=org.freedesktop.Flatpak translates persisted $HOME/.t3 to the host path.
+host_pwd=$(flatpak run --user --talk-name=org.freedesktop.Flatpak --command=sh "$app" -ec '
+    cd "$HOME/.t3"
+    "$XDG_DATA_HOME/npm-global/bin/host-exec" pwd
+')
+expected_t3_dir=$(realpath -- "$HOME/.var/app/$app/.t3")
+if [[ -z "$host_pwd" || ! -d "$host_pwd" || "$(realpath -- "$host_pwd")" != "$expected_t3_dir" ]]; then
+    echo "host-exec pwd returned '$host_pwd'; expected '$expected_t3_dir'" >&2
+    exit 1
+fi
 
 # Start a dedicated agent with only a temporary key. Never reuse the real agent.
 mkdir "$test_root/public"
