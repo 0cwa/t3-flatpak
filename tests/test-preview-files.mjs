@@ -13,8 +13,10 @@ test("transfers preserve authorized content and refuse browser-controlled read p
   const scratch = path.join(os.homedir(), "agent-scratch/t3-flatpak/preview-unit-tests");
   await fs.mkdir(scratch, { recursive: true });
   const root = await fs.mkdtemp(path.join(scratch, "files-"));
-  const previous = process.env.TMPDIR;
+  const previousTmpdir = process.env.TMPDIR;
+  const previousXdgCache = process.env.XDG_CACHE_HOME;
   process.env.TMPDIR = root;
+  process.env.XDG_CACHE_HOME = path.join(root, "cache");
   const context = new EventEmitter();
   const page = new EventEmitter();
   page.context = () => context;
@@ -76,8 +78,10 @@ test("transfers preserve authorized content and refuse browser-controlled read p
     await fs.mkdir(artifact);
     await assert.rejects(saveDownload(download(artifact), path.join(root, "directory-download")), /regular file/);
   } finally {
-    if (previous === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = previous;
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+    if (previousXdgCache === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = previousXdgCache;
     context.emit("close");
     page.emit("close");
     await fs.rm(root, { recursive: true, force: true });

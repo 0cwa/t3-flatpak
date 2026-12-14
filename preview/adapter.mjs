@@ -10,6 +10,15 @@ const transfers = new WeakMap();
 const wrappers = new WeakMap();
 const remove = (directory) => fsp.rm(directory, { recursive: true, force: true });
 
+async function createTransferDirectory() {
+  if (process.env.XDG_CACHE_HOME) {
+    const base = path.join(process.env.XDG_CACHE_HOME, "t3-preview-transfer");
+    await fsp.mkdir(base, { recursive: true, mode: 0o700 });
+    return fsp.mkdtemp(path.join(base, "t3-preview-transfer-"));
+  }
+  return fsp.mkdtemp(path.join(os.tmpdir(), "t3-preview-transfer-"));
+}
+
 export function isolatedPlaywright(playwright) {
   let chromium = wrappers.get(playwright.chromium);
   if (!chromium) {
@@ -20,7 +29,7 @@ export function isolatedPlaywright(playwright) {
           return typeof value === "function" ? value.bind(target) : value;
         }
         return async (...args) => {
-          const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "t3-preview-transfer-"));
+          const directory = await createTransferDirectory();
           const exposed = exposedPath(directory);
           const options = args[property === "launch" ? 0 : 1] ?? {};
           args[property === "launch" ? 0 : 1] = {
