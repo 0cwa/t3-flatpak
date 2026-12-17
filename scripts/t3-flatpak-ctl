@@ -18,6 +18,7 @@ HOST_PORTAL = "org.freedesktop.Flatpak"
 CONTEXT_KEYS = ("shared", "sockets", "devices", "filesystems", "persistent")
 REQUIRED_PERSISTENT_DIRS = (
     ".t3",
+    ".agents",
     ".pi",
     ".gemini",
     ".codex",
