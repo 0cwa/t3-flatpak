@@ -220,6 +220,8 @@ modules:
       - python3 patch-preview-browser.py squashfs-root/resources/app.asar
       - install -Dm644 preview/adapter.mjs preview/paths.mjs preview/supervisor.mjs -t /app/lib/t3-preview/
       - install -Dm755 preview/launch.mjs /app/lib/t3-preview/launch.mjs
+      - install -Dm644 secret/safe-storage.cjs /app/lib/t3-secret/safe-storage.cjs
+      - install -Dm755 secret/portal-secret.py /app/lib/t3-secret/portal-secret.py
       - install -d /app/tools
       - install -Dm755 t3code-install-provider /app/bin/t3code-install-provider
       - install -Dm755 host-exec/host-exec host-exec/t3code-install-host-exec -t /app/lib/t3-host-exec/
@@ -238,6 +240,9 @@ modules:
       - type: dir
         path: preview
         dest: preview
+      - type: dir
+        path: secret
+        dest: secret
       - type: file
         path: t3code-install-provider
       - type: dir

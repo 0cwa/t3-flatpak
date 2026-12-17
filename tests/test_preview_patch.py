@@ -34,6 +34,39 @@ def write_archive(path, modules):
     path.write_bytes(struct.pack("<4I", 4, size + 4, size, len(encoded)) + encoded + padding + payload)
 
 
+DESKTOP_MAIN_FIXTURE = '''var ElectronSafeStorage = class extends Service$1()("@t3tools/desktop/electron/ElectronSafeStorage") {};
+const make$47 = gen(function* () {
+\tconst platform = yield* Platform;
+\treturn ElectronSafeStorage.of({
+\t\tisEncryptionAvailable: try_({
+\t\t\ttry: () => electron.safeStorage.isEncryptionAvailable(),
+\t\t\tcatch: (cause) => new ElectronSafeStorageAvailabilityError({ cause })
+\t\t}),
+\t\tencryptString: fn("ElectronSafeStorage.encryptString")(function(value) {
+\t\t\treturn try_({
+\t\t\t\ttry: () => electron.safeStorage.encryptString(value),
+\t\t\t\tcatch: (cause) => new ElectronSafeStorageEncryptError({ cause })
+\t\t\t});
+\t\t}),
+\t\tdecryptString: fn("ElectronSafeStorage.decryptString")(function(value) {
+\t\t\treturn try_({
+\t\t\t\ttry: () => electron.safeStorage.decryptString(Buffer.from(value)),
+\t\t\t\tcatch: (cause) => new ElectronSafeStorageDecryptError({ cause })
+\t\t\t});
+\t\t}),
+\t\tselectedStorageBackend: sync(() => {
+\t\t\tif (platform !== "linux") return none$2();
+\t\t\ttry {
+\t\t\t\treturn fromNullishOr(electron.safeStorage.getSelectedStorageBackend());
+\t\t\t} catch {
+\t\t\t\treturn none$2();
+\t\t\t}
+\t\t})
+\t});
+});
+'''
+
+
 def integration_modules(suffix="new", symbol="901"):
     """Small contract fixtures with regenerated filenames and symbol numbers."""
     server = PATCH.MODULE_ROOT + f"server-{suffix}.mjs"
@@ -65,6 +98,7 @@ def integration_modules(suffix="new", symbol="901"):
         # Unreferenced chunks must not be selected just because anchors match.
         PATCH.MODULE_ROOT + "unused-server.mjs": server_source,
         PATCH.MODULE_ROOT + "unused-runtime.mjs": runtime_source,
+        PATCH.DESKTOP_MAIN: DESKTOP_MAIN_FIXTURE,
     }
     return modules, server, runtime
 
@@ -138,6 +172,7 @@ def minified_integration_modules(suffix="abc123", symbol="E7"):
         PATCH.MODULE_ROOT + f"local-cli-{suffix}.mjs": runtime_source,
         PATCH.MODULE_ROOT + f"unused-server-{suffix}.mjs": server_source,
         PATCH.MODULE_ROOT + f"unused-runtime-{suffix}.mjs": runtime_source,
+        PATCH.DESKTOP_MAIN: DESKTOP_MAIN_FIXTURE,
     }
     return modules, server, runtime
 
@@ -270,7 +305,8 @@ class PreviewPatchTests(unittest.TestCase):
                 self.assertIn(PATCH.ANDROID_MISSING_SDK_AFTER, updated[runtime])
                 self.assertIn(PATCH.PR_WATCH_COMPLETION_REPLACEMENTS[0][1], updated[runtime])
                 self.assertIn(PATCH.PR_WATCH_GOAL_AFTER, updated[runtime])
-                for filename in modules.keys() - {server, runtime}:
+                self.assertIn(PATCH.SAFE_STORAGE_HELPER, PATCH.read_archive_entry(archive, PATCH.DESKTOP_MAIN))
+                for filename in modules.keys() - {server, runtime, PATCH.DESKTOP_MAIN}:
                     self.assertEqual(updated[filename], modules[filename])
 
     def test_changed_contracts_leave_the_entire_archive_untouched(self):
@@ -592,7 +628,8 @@ export function documentation() { return "from ./description.mjs"; }
             self.assertIn("pullRequest!==void 0", updated[runtime])
             self.assertIn('t==="linux"?["--import","/app/lib/t3-android/device-hub.mjs",e]:[e]', updated[runtime])
             self.assertIn(PATCH.ANDROID_MISSING_SDK_AFTER, updated[runtime])
-            for filename in modules.keys() - {server, runtime}:
+            self.assertIn(PATCH.SAFE_STORAGE_HELPER, PATCH.read_archive_entry(archive, PATCH.DESKTOP_MAIN))
+            for filename in modules.keys() - {server, runtime, PATCH.DESKTOP_MAIN}:
                 self.assertEqual(updated[filename], modules[filename])
 
     def test_minified_v015_rejects_broken_contracts_and_partial_patches(self):
@@ -781,6 +818,35 @@ export function documentation() { return "from ./description.mjs"; }
         patched = PATCH.patch_pr_watch_completion(renamed)
         self.assertIn("isFailedCheck$1(__check)", patched)
         self.assertNotIn("isFailedCheck(__check)", patched)
+
+    def test_desktop_safe_storage_patch_wraps_unique_service_and_fails_closed(self):
+        patched = PATCH.patch_desktop_safe_storage(DESKTOP_MAIN_FIXTURE)
+        self.assertIn(
+            f'const __t3SafeStorage = require("{PATCH.SAFE_STORAGE_HELPER}").wrapSafeStorage(electron.safeStorage);',
+            patched,
+        )
+        self.assertEqual(patched.count("__t3SafeStorage."), 4)
+        self.assertEqual(patched.count("electron.safeStorage."), 0)
+
+        # Already-patched, missing, or duplicated sites must fail closed.
+        for bad in (
+            patched,
+            "const other = 1;\n",
+            DESKTOP_MAIN_FIXTURE + "\n" + DESKTOP_MAIN_FIXTURE,
+        ):
+            with self.assertRaisesRegex(ValueError, "exactly one ElectronSafeStorage service"):
+                PATCH.patch_desktop_safe_storage(bad)
+
+        # Missing desktop main module in archive fails atomically.
+        modules, _, _ = integration_modules()
+        del modules[PATCH.DESKTOP_MAIN]
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            before = archive.read_bytes()
+            with self.assertRaisesRegex(ValueError, "Secret storage: Missing desktop main module"):
+                PATCH.patch_archive(archive)
+            self.assertEqual(archive.read_bytes(), before)
 
 
 if __name__ == "__main__":

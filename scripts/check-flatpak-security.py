@@ -41,6 +41,28 @@ def read_permissions(source):
     return permissions
 
 
+UNSAFE_SESSION_BUS_NAMES = (
+    "org.freedesktop.Flatpak",
+    "org.freedesktop.secrets",
+    "org.kde.kwalletd",
+    "org.kde.kwalletd5",
+    "org.kde.kwalletd6",
+)
+
+
+def includes_unsafe_session_bus_name(name):
+    if name == "*":
+        return True
+    for target in UNSAFE_SESSION_BUS_NAMES:
+        if name == target:
+            return True
+        if name.endswith(".*"):
+            prefix = name[:-2]
+            if target == prefix or target.startswith(prefix + "."):
+                return True
+    return False
+
+
 def includes_flatpak_bus_name(name):
     target = "org.freedesktop.Flatpak"
     if name in (target, "*"):
@@ -147,7 +169,7 @@ def check_permissions(permissions):
             continue
         unsafe = (
             (option == "--filesystem" and unsafe_filesystem(value))
-            or (option in {"--talk-name", "--own-name"} and includes_flatpak_bus_name(value))
+            or (option in {"--talk-name", "--own-name"} and includes_unsafe_session_bus_name(value))
             or option in {"--system-talk-name", "--system-own-name"}
             or (option == "--socket" and value in {"session-bus", "system-bus", "ssh-auth"})
             or (option == "--device" and value not in {"dri", "kvm"})
@@ -204,7 +226,7 @@ def check_installed_permissions(permissions_path):
 
     if parser.has_section("Session Bus Policy"):
         for name, mode in parser["Session Bus Policy"].items():
-            if includes_flatpak_bus_name(name) and mode != "none":
+            if includes_unsafe_session_bus_name(name) and mode != "none":
                 errors.append(f"unsafe session bus policy: {name}={mode}")
 
     if parser.has_section("System Bus Policy"):
