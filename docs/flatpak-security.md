@@ -1,11 +1,20 @@
 # Flatpak permission boundary
 
-The default application must not grant access to `org.freedesktop.Flatpak`, host
-credential directories (`~/.ssh`, `~/.gnupg`), or host executable directories
-(`~/.local/bin`). Bundled binaries, app-local npm globals, provider installs,
-and optional tool extensions run in the **same app sandbox**. An extension is
-not a security isolation boundary; its binaries and libraries inherit the
-application's effective filesystem, bus, network, and user override grants.
+The default application must not grant access to `org.freedesktop.Flatpak`,
+unscoped host keyring D-Bus names (`org.freedesktop.secrets`,
+`org.kde.kwalletd*`), host credential directories (`~/.ssh`, `~/.gnupg`), or
+host executable directories (`~/.local/bin`). Bundled binaries, app-local npm
+globals, provider installs, and optional tool extensions run in the **same app
+sandbox**. An extension is not a security isolation boundary; its binaries and
+libraries inherit the application's effective filesystem, bus, network, and
+user override grants.
+
+Desktop secure storage (for the local connection catalog and saved
+environments) uses the app-scoped XDG Secret Portal
+(`org.freedesktop.portal.Secret`) via `/app/lib/t3-secret/safe-storage.cjs`
+when Electron's native synchronous `safeStorage` backend is unavailable inside
+the sandbox. The portal returns a secret scoped only to `com.t3tools.t3code`
+without exposing other host keyring entries or requiring extra `finish-args`.
 
 Keep app state persistent using Flatpak's XDG app directories, and preserve
 `--persist=.t3`, `--persist=.pi`, `--persist=.gemini`, `--persist=.codex`, `--persist=.claude`,

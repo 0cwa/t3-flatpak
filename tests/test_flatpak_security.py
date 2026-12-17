@@ -266,6 +266,26 @@ class FlatpakSecurityTests(unittest.TestCase):
             "#!/bin/bash\nflatpak-spawn --host bash\n",
         )
 
+    def test_unscoped_host_keyring_bus_names_are_blocked(self):
+        for bus_name in (
+            "org.freedesktop.secrets",
+            "org.kde.kwalletd",
+            "org.kde.kwalletd5",
+            "org.kde.kwalletd6",
+            "org.kde.*",
+        ):
+            with self.subTest(source_bus=bus_name):
+                self.check_source(
+                    f'finish-args: [{REQUIRED_PERSIST_LIST}, "--talk-name={bus_name}"]\n',
+                    False,
+                )
+            with self.subTest(installed_bus=bus_name):
+                self.check_installed_permissions(
+                    "",
+                    False,
+                    bus_policy=f"{bus_name}=talk\n",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

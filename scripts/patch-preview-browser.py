@@ -19,8 +19,35 @@ import sys
 
 MODULE_ROOT = "apps/server/dist/"
 ENTRYPOINT = MODULE_ROOT + "bin.mjs"
+DESKTOP_MAIN = "apps/desktop/dist-electron/main.cjs"
+SAFE_STORAGE_HELPER = "/app/lib/t3-secret/safe-storage.cjs"
 IDENTIFIER = r"[A-Za-z_$][A-Za-z0-9_$]*"
 HELPER = "/app/lib/t3-preview/launch.mjs"
+DESKTOP_SAFE_STORAGE_PATTERN = re.compile(
+    rf'return\s+ElectronSafeStorage\.of\(\{{\s*'
+    rf'isEncryptionAvailable:\s*{IDENTIFIER}\(\{{\s*'
+    rf'try:\s*\(\)\s*=>\s*(?P<electron>{IDENTIFIER})\.safeStorage\.isEncryptionAvailable\(\),\s*'
+    rf'catch:\s*\({IDENTIFIER}\)\s*=>\s*new\s+ElectronSafeStorageAvailabilityError\(\{{\s*{IDENTIFIER}\s*\}}\)\s*'
+    rf'\}}\),\s*'
+    rf'encryptString:\s*{IDENTIFIER}\((?P<q1>["\'`])ElectronSafeStorage\.encryptString(?P=q1)\)\(function\s*\((?P<enc_val>{IDENTIFIER})\)\s*\{{\s*'
+    rf'return\s+{IDENTIFIER}\(\{{\s*'
+    rf'try:\s*\(\)\s*=>\s*(?P=electron)\.safeStorage\.encryptString\((?P=enc_val)\),\s*'
+    rf'catch:\s*\({IDENTIFIER}\)\s*=>\s*new\s+ElectronSafeStorageEncryptError\(\{{\s*{IDENTIFIER}\s*\}}\)\s*'
+    rf'\}}\);\s*\}}\),\s*'
+    rf'decryptString:\s*{IDENTIFIER}\((?P<q2>["\'`])ElectronSafeStorage\.decryptString(?P=q2)\)\(function\s*\((?P<dec_val>{IDENTIFIER})\)\s*\{{\s*'
+    rf'return\s+{IDENTIFIER}\(\{{\s*'
+    rf'try:\s*\(\)\s*=>\s*(?P=electron)\.safeStorage\.decryptString\(Buffer\.from\((?P=dec_val)\)\),\s*'
+    rf'catch:\s*\({IDENTIFIER}\)\s*=>\s*new\s+ElectronSafeStorageDecryptError\(\{{\s*{IDENTIFIER}\s*\}}\)\s*'
+    rf'\}}\);\s*\}}\),\s*'
+    rf'selectedStorageBackend:\s*{IDENTIFIER}\(\(\)\s*=>\s*\{{\s*'
+    rf'if\s*\({IDENTIFIER}\s*!==\s*(?P<q3>["\'`])linux(?P=q3)\)\s*return\s+{IDENTIFIER}\(\);\s*'
+    rf'try\s*\{{\s*'
+    rf'return\s+{IDENTIFIER}\((?P=electron)\.safeStorage\.getSelectedStorageBackend\(\)\);\s*'
+    rf'\}}\s*catch\s*\{{\s*'
+    rf'return\s+{IDENTIFIER}\(\);\s*'
+    rf'\}}\s*\}}\)\s*'
+    rf'\}}\);'
+)
 REPLACEMENTS = (
     ('const loadPlaywright = () => requirePlaywright("playwright-core");',
      'const loadPlaywright = () => isolatedPlaywright(requirePlaywright("playwright-core"));'),
@@ -1011,8 +1038,45 @@ def rewrite_desktop_name(filename, *, check=False):
     return matched[0][0]
 
 
-def _run_patch_subsystems(sources, server, runtime):
-    """Run Preview, PR watch, and Android patchers, collecting all subsystem failures."""
+def read_archive_entry(filename, entry_name):
+    """Read a single UTF-8 file from an app.asar archive without executing it."""
+    with Path(filename).open("rb") as stream:
+        header, payload = read_header(stream)
+        for name, entry in entries(header):
+            if name != entry_name:
+                continue
+            stream.seek(payload + int(entry["offset"]))
+            data = stream.read(entry["size"])
+            if len(data) != entry["size"]:
+                raise ValueError(f"Truncated archive entry: {name}")
+            return data.decode("utf-8")
+    return None
+
+
+def patch_desktop_safe_storage(source):
+    """Wrap ElectronSafeStorage with the Flatpak Secret Portal fallback."""
+    matches = syntax_matches(source, DESKTOP_SAFE_STORAGE_PATTERN)
+    if len(matches) != 1:
+        raise ValueError(
+            f"Secret storage patch expected exactly one ElectronSafeStorage service; found {len(matches)}"
+        )
+    match = matches[0]
+    electron_id = match["electron"]
+    block = match.group(0)
+    target = f"{electron_id}.safeStorage."
+    if block.count(target) != 4:
+        raise ValueError(
+            f"Secret storage patch expected 4 safeStorage method calls; found {block.count(target)}"
+        )
+    rewritten_block = (
+        f'const __t3SafeStorage = require("{SAFE_STORAGE_HELPER}").wrapSafeStorage({electron_id}.safeStorage);\n'
+        + block.replace(target, "__t3SafeStorage.")
+    )
+    return source[:match.start()] + rewritten_block + source[match.end():]
+
+
+def _run_patch_subsystems(sources, server, runtime, desktop_main=None):
+    """Run Preview, PR watch, Android, and Secret storage patchers, collecting all failures."""
     errors = []
     server_patched = None
     try:
@@ -1037,6 +1101,15 @@ def _run_patch_subsystems(sources, server, runtime):
     except (ValueError, KeyError, IndexError) as error:
         errors.append(f"Android: {error}")
 
+    desktop_main_patched = None
+    if desktop_main is None:
+        errors.append(f"Secret storage: Missing desktop main module: {DESKTOP_MAIN}")
+    else:
+        try:
+            desktop_main_patched = patch_desktop_safe_storage(desktop_main)
+        except (ValueError, KeyError, IndexError) as error:
+            errors.append(f"Secret storage: {error}")
+
     if errors:
         raise ValueError("\n".join(errors))
 
@@ -1044,15 +1117,19 @@ def _run_patch_subsystems(sources, server, runtime):
     return {
         server: server_patched.encode(),
         runtime: runtime_patched.encode(),
+        DESKTOP_MAIN: desktop_main_patched.encode(),
     }
 
 
 def patch_archive(filename, *, check=False):
     archive = Path(filename)
     resolved = resolve_archive(archive)
+    desktop_main = read_archive_entry(archive, DESKTOP_MAIN)
     # Resolve and validate every patch in memory first. A changed contract must
     # leave the complete original archive untouched, including its integrity.
-    replacements = _run_patch_subsystems(resolved["sources"], resolved["server"], resolved["runtime"])
+    replacements = _run_patch_subsystems(
+        resolved["sources"], resolved["server"], resolved["runtime"], desktop_main
+    )
     if not check:
         rewrite_archive(archive, replacements)
 
