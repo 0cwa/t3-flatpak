@@ -17,7 +17,7 @@ command -v flatpak >/dev/null
 flatpak info --user "$app" >/dev/null
 
 # Hardcoded contract matching com.t3tools.t3code.yml --persist entries.
-persist_dirs=(.t3 .pi .gemini .codex .claude .ssh .local/bin)
+persist_dirs=(.t3 .agents .pi .gemini .codex .claude .ssh .local/bin)
 
 # A fake host Pi file must remain invisible even though sandbox-local ~/.pi
 # is persistent. Never use an actual credential as the canary.

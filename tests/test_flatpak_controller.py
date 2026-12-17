@@ -593,6 +593,7 @@ class ControllerTest(unittest.TestCase):
             "next_launch_defaults": {
                 "persistent": [
                     "./.t3/",
+                    "./.agents/",
                     ".pi/",
                     ".gemini",
                     "./.codex",

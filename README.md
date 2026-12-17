@@ -373,6 +373,7 @@ that app directory:
 | Inside the sandbox | Stored on the host | Contents | Mechanism |
 |---|---|---|---|
 | `~/.t3` | `~/.var/app/com.t3tools.t3code/.t3` | T3 Code settings, keybindings, threads (`userdata/statev2.sqlite`), login tokens, secrets, worktrees | `--persist=.t3` |
+| `~/.agents` | `~/.var/app/com.t3tools.t3code/.agents` | Cross-agent global skills (`~/.agents/skills`) shared across sandboxed providers | `--persist=.agents` |
 | `~/.pi` | `~/.var/app/com.t3tools.t3code/.pi` | Pi settings, sessions, and provider credentials (including `agent/auth.json`) | `--persist=.pi` |
 | `~/.codex` | `~/.var/app/com.t3tools.t3code/.codex` | Codex CLI config and auth | `--persist=.codex` |
 | `~/.claude` | `~/.var/app/com.t3tools.t3code/.claude` | Claude Code config, including `.claude.json` | `--persist=.claude` + `CLAUDE_CONFIG_DIR` |
@@ -384,7 +385,7 @@ that app directory:
 | `$HISTFILE` | `~/.var/app/com.t3tools.t3code/.local/state/bash/history` | terminal shell history | launcher sets `HISTFILE` |
 | `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_CACHE_HOME` | `~/.var/app/com.t3tools.t3code/{config,data,cache}` | Electron profile, OpenCode, npm globals and cache | Flatpak default |
 
-The app-specific state is separate from the host's `~/.t3`, `~/.pi`,
+The app-specific state is separate from the host's `~/.t3`, `~/.agents`, `~/.pi`,
 `~/.codex`, `~/.claude`, `~/.gemini`, `~/.ssh`, and `~/.gitconfig`. Host credential and tool
 directories are not exposed. If you grant `--filesystem=home`, Flatpak ignores
 `--persist` and uses the host home directly. From a terminal opened on a

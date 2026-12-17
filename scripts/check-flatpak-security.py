@@ -82,7 +82,7 @@ def unsafe_filesystem(value):
             break
 
     protected_paths = (
-        "~/.ssh", "~/.gnupg", "~/.pi", "~/.gemini", "~/.t3", "~/.codex", "~/.claude",
+        "~/.ssh", "~/.gnupg", "~/.pi", "~/.gemini", "~/.t3", "~/.agents", "~/.codex", "~/.claude",
         "~/.local/bin", "~/.local/share", "~/.config/gnupg", "xdg-config/gnupg", "xdg-data",
     )
     # Reject a protected directory, its children, and a parent exposing it.
@@ -108,7 +108,7 @@ def persists(permissions, directory):
 
 
 REQUIRED_PERSISTENT_DIRS = (
-    ".t3", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin",
+    ".t3", ".agents", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin",
 )
 
 

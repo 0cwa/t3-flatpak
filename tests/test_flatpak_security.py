@@ -9,7 +9,7 @@ import unittest
 
 CHECKER = Path(__file__).resolve().parents[1] / "scripts/check-flatpak-security.py"
 SAFE_LAUNCHER = '#!/bin/bash\nexec /app/bin/t3code "$@"\n'
-REQUIRED_PERSIST = (".t3", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin")
+REQUIRED_PERSIST = (".t3", ".agents", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin")
 REQUIRED_PERSIST_YAML = "".join(f"  - --persist={entry}\n" for entry in REQUIRED_PERSIST)
 REQUIRED_PERSIST_LIST = ", ".join(f'"--persist={entry}"' for entry in REQUIRED_PERSIST)
 
@@ -30,9 +30,9 @@ class FlatpakSecurityTests(unittest.TestCase):
 
     def test_yaml_scalar_forms_cannot_hide_host_access(self):
         for source in (
-            f'permission: &permission --filesystem=home\nfinish-args:\n  - *permission\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
-            f'finish-args:\n  - "--filesystem=\\x68ome"\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
-            f'finish-args:\n  - >-\n    --filesystem=home\n  - --persist=.t3\n  - --persist=.pi\n  - --persist=.gemini\n  - --persist=.codex\n  - --persist=.claude\n  - --persist=.ssh\n  - --persist=.local/bin\n',
+            f'permission: &permission --filesystem=home\nfinish-args:\n  - *permission\n{REQUIRED_PERSIST_YAML}',
+            f'finish-args:\n  - "--filesystem=\\x68ome"\n{REQUIRED_PERSIST_YAML}',
+            f'finish-args:\n  - >-\n    --filesystem=home\n{REQUIRED_PERSIST_YAML}',
             f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem=home:ro"]\n',
             f'defaults: &defaults {{finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem=home"]}}\n<<: *defaults\n',
         ):
@@ -78,7 +78,7 @@ class FlatpakSecurityTests(unittest.TestCase):
             "~/./.pi/agent/settings.json:ro", "home/.pi:ro",
             "home/.pi/agent/sessions:ro", "/home/alice/.pi:ro",
             "/var/home/alice/.pi:ro", "home/.ssh:ro",
-            "~/.t3:ro", "~/.codex:ro", "~/.claude:ro",
+            "~/.t3:ro", "~/.agents:ro", "~/.codex:ro", "~/.claude:ro",
         ):
             with self.subTest(path=path):
                 self.check_source(f'finish-args: [{REQUIRED_PERSIST_LIST}, "--filesystem={path}"]\n', False)
@@ -114,7 +114,7 @@ class FlatpakSecurityTests(unittest.TestCase):
         self,
         grant,
         allowed,
-        persistent=".t3;.pi;.gemini;.codex;.claude;.ssh;.local/bin;",
+        persistent=".t3;.agents;.pi;.gemini;.codex;.claude;.ssh;.local/bin;",
         sockets="",
         devices="dri;kvm;",
         bus_policy="",
@@ -168,15 +168,15 @@ class FlatpakSecurityTests(unittest.TestCase):
 
     def test_installed_antigravity_state_requires_persistence(self):
         for persistent in (
-            ".t3;.pi;.codex;.claude;.ssh;.local/bin;",
-            ".t3;.pi;.gemini/config;.codex;.claude;.ssh;.local/bin;",
+            ".t3;.agents;.pi;.codex;.claude;.ssh;.local/bin;",
+            ".t3;.agents;.pi;.gemini/config;.codex;.claude;.ssh;.local/bin;",
         ):
             with self.subTest(persistent=persistent):
                 self.check_installed_permissions("", False, persistent)
         self.check_installed_permissions("", True)
 
     def test_installed_permissions_require_all_persistent_directories(self):
-        required = (".t3", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin")
+        required = REQUIRED_PERSIST
         for missing in required:
             with self.subTest(missing=missing):
                 present = ";".join(entry for entry in required if entry != missing) + ";"
