@@ -136,6 +136,17 @@ when the sandbox reports the home path as either `/home/…` or `/var/home/…`.
 To replace an existing shim, save any local customizations and rerun the
 installer with `--replace` after the app ID.
 
+`~/.local/bin` is a different directory on each side. A command that
+`host-exec` installs there, such as a `git-<name>` subcommand, works through
+`host-exec` but is missing inside T3 Code. If it is a script in a folder T3 Code
+can already read, link it from a T3 Code shell, without `host-exec`:
+
+```bash
+ln -s "$HOME/Dev/my-tool/git-my-tool.sh" "$HOME/.local/bin/git-my-tool"
+```
+
+The script then runs inside the sandbox, with the sandbox's `git` and paths.
+
 ## Optional Android emulator
 
 Android support is opt-in. The default install downloads no Android SDK or Java.
