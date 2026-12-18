@@ -133,8 +133,9 @@ your host user's access, so use it only for commands you trust.
 Run `host-exec pwd` in a T3 Code shell to check the working directory on the
 host. The shim maps app-private persisted directories, including T3 worktrees,
 when the sandbox reports the home path as either `/home/…` or `/var/home/…`.
-To replace an existing shim, save any local customizations and rerun the
-installer with `--replace` after the app ID.
+The installer links to the shim inside the app, so app updates also update it.
+Older installs are separate copies. To replace one, save any local
+customizations and rerun the installer with `--replace` after the app ID.
 
 `~/.local/bin` is a different directory on each side. A command that
 `host-exec` installs there, such as a `git-<name>` subcommand, works through

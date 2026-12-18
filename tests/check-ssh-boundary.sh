@@ -65,9 +65,10 @@ if [[ -e "$host_exec" || -L "$host_exec" ]]; then
 fi
 installed_shim="$host_exec"
 flatpak run --user --command=t3code-install-host-exec "$app"
-test -x "$host_exec"
+test "$(readlink -- "$host_exec")" = /app/lib/t3-host-exec/host-exec
 
 # Refuses to overwrite an existing shim without --replace, and updates with --replace.
+rm -- "$host_exec"
 printf '#!/usr/bin/env bash\necho custom-shim\n' > "$host_exec"
 refusal_output=""
 if refusal_output=$(flatpak run --user --command=t3code-install-host-exec "$app" 2>&1); then
@@ -77,8 +78,9 @@ fi
 grep -Fq -- '--replace' <<< "$refusal_output"
 grep -Fq 'custom-shim' "$host_exec"
 flatpak run --user --command=t3code-install-host-exec "$app" --replace
-test -x "$host_exec"
+test "$(readlink -- "$host_exec")" = /app/lib/t3-host-exec/host-exec
 flatpak run --user --command=sh "$app" -ec '
+    test -x "$XDG_DATA_HOME/npm-global/bin/host-exec"
     cmp "$XDG_DATA_HOME/npm-global/bin/host-exec" /app/lib/t3-host-exec/host-exec
 '
 
