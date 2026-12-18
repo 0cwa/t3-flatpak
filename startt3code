@@ -46,7 +46,9 @@ if [[ -n "${ANDROID_HOME:-}" ]]; then
         install -m 600 "$console_token" "$home_token"
     fi
     unset console_token home_token
-    export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+    # cmdline-tools has generically named commands (lint, android), so it goes
+    # last and never shadows an existing command.
+    export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH:$ANDROID_HOME/cmdline-tools/latest/bin"
 fi
 if [[ -n "${JAVA_HOME:-}" ]]; then
     export PATH="$JAVA_HOME/bin:$PATH"
