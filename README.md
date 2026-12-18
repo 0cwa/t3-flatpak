@@ -102,7 +102,7 @@ permissions due to its launch options.
 `doctor` (and `doctor --json`) runs read-only, offline checks against the
 installed app, effective permissions, running instances, and a short probe
 inside a fresh sandbox (required `--persist` directories, broken or shadowed
-provider binaries, sandbox `ssh-auth` reachability when enabled, GitHub
+provider binaries, an outdated `host-exec` shim, sandbox `ssh-auth` reachability when enabled, GitHub
 SSH/HTTPS remote mismatches under `~/.t3/projects`, stale running builds, and
 `statev2.sqlite` disk usage). It exits `0` when there are no errors (including
 warnings and info notes) and `1` when any error is found.
