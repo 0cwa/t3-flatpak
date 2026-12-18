@@ -59,6 +59,8 @@ assert_launcher_env() {
     [[ "$ANDROID_AVD_HOME" == "$expected_avd" ]]
     [[ -d "$ANDROID_USER_HOME" && -d "$ANDROID_AVD_HOME" ]]
     [[ "$PATH" == *"$JAVA_HOME/bin"* ]]
+    [[ ":$PATH:" == *":$ANDROID_HOME/platform-tools:"* ]]
+    [[ ":$PATH:" == *":$ANDROID_HOME/cmdline-tools/latest/bin:"* ]]
 }
 zypak-wrapper() {
     assert_launcher_env
