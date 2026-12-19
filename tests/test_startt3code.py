@@ -99,6 +99,37 @@ class StartT3CodeTests(unittest.TestCase):
         self.assertEqual(home_path_entries[1], "/app/bin")
         self.assertLess(home_path_entries.index("/app/bin"), home_path_entries.index("/usr/bin"))
 
+    def test_pixi_bin_is_last_and_setup_is_opt_in(self):
+        env, _, _ = self.run_launcher()
+        pixi = self.data / "t3code" / "pixi"
+        self.assertEqual(env["PIXI_HOME"], str(pixi))
+        self.assertEqual(env["PATH"].split(":")[-1], str(pixi / "bin"))
+        self.assertFalse(pixi.exists())
+
+    def test_pixi_setup_rejects_bad_download_and_preserves_existing_install(self):
+        env, _, _ = self.run_launcher()
+        curl = self.root / "curl"
+        curl.write_text("#!/bin/sh\necho invalid > pixi.tar.gz\n")
+        curl.chmod(0o755)
+        env["PATH"] = f"{self.root}:{env['PATH']}"
+        command = ["bash", str(ROOT / "t3code-tools-setup")]
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pixi.tar.gz: FAILED", result.stdout)
+        binary = Path(env["PIXI_HOME"]) / "bin" / "pixi"
+        self.assertEqual(list(binary.parent.iterdir()), [])
+        binary.write_text("not executable")
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(binary), result.stderr)
+        self.assertEqual(binary.read_text(), "not executable")
+
+        binary.write_text("updated by user")
+        binary.chmod(0o755)
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(binary.read_text(), "updated by user")
+
     def test_emulator_console_token_created_mode_600_and_never_clobbered(self):
         sdk = self.data / "t3code" / "android" / "sdk" / "current"
         sdk.mkdir(parents=True)

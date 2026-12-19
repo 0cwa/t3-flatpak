@@ -223,7 +223,7 @@ modules:
       - install -Dm644 secret/safe-storage.cjs /app/lib/t3-secret/safe-storage.cjs
       - install -Dm755 secret/portal-secret.py /app/lib/t3-secret/portal-secret.py
       - install -d /app/tools
-      - install -Dm755 t3code-install-provider /app/bin/t3code-install-provider
+      - install -Dm755 t3code-install-provider t3code-tools-setup -t /app/bin/
       - install -Dm755 host-exec/host-exec host-exec/t3code-install-host-exec -t /app/lib/t3-host-exec/
       - ln -s ../lib/t3-host-exec/t3code-install-host-exec /app/bin/t3code-install-host-exec
       - install -Dm644 android_setup.py /app/lib/t3-android/android_setup.py
@@ -245,6 +245,8 @@ modules:
         dest: secret
       - type: file
         path: t3code-install-provider
+      - type: file
+        path: t3code-tools-setup
       - type: dir
         path: host-exec
         dest: host-exec

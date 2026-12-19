@@ -52,6 +52,7 @@ cleanup() {
     if [[ -f "$app_root/config/git/config" ]] && command -v git >/dev/null 2>&1; then
         git config --file "$app_root/config/git/config" --remove-section "$git_section" 2>/dev/null || true
     fi
+    rm -f -- "$app_root/data/t3code/pixi/bin/$fixture_id"
     rm -rf -- "$fixture_root"
 }
 trap cleanup EXIT
@@ -117,6 +118,13 @@ flatpak run --user --command=bash "$app" -ec '
 
     mkdir -p "$CLAUDE_CONFIG_DIR/$fixture_id-claude-config"
     printf "%s\n" "claude-config-$fixture_name" > "$CLAUDE_CONFIG_DIR/$fixture_id-claude-config/claude.json"
+
+    test -x /app/bin/t3code-tools-setup
+    test "$PIXI_HOME" = "$XDG_DATA_HOME/t3code/pixi"
+    test "$PIXI_CACHE_DIR" = "$XDG_CACHE_HOME/pixi"
+    mkdir -p "$PIXI_HOME/bin"
+    touch "$PIXI_HOME/bin/$fixture_id"
+    chmod +x "$PIXI_HOME/bin/$fixture_id"
 
     mkdir -p "$NPM_CONFIG_PREFIX/$fixture_id"
     printf "%s\n" "npm-prefix-$fixture_name" > "$NPM_CONFIG_PREFIX/$fixture_id/marker.txt"
@@ -207,6 +215,7 @@ flatpak run --user --command=bash "$app" -ec '
 
     test "$(/app/bin/git config --global --get "$git_key")" = "git-value-$fixture_name"
     test "$(cat "$CLAUDE_CONFIG_DIR/$fixture_id-claude-config/claude.json")" = "claude-config-$fixture_name"
+    test "$(command -v "$fixture_id")" = "$PIXI_HOME/bin/$fixture_id"
     test "$(cat "$NPM_CONFIG_PREFIX/$fixture_id/marker.txt")" = "npm-prefix-$fixture_name"
     test "$(cat "$NPM_CONFIG_CACHE/$fixture_id/marker.txt")" = "npm-cache-$fixture_name"
     grep -Fqx "histfile-marker-$fixture_name" "$HISTFILE"

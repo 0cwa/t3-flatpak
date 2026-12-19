@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_major:
-        description: "Allow major version changes for Node.js, Git, or OpenSSH"
+        description: "Allow major version changes for Node.js, Git, OpenSSH, or Pixi"
         required: false
         default: false
         type: boolean
@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           bash tests/check-publication.sh source
-          git diff --check -- com.t3tools.t3code.yml scripts/update-bundled-runtime-pins.js
+          git diff --check -- com.t3tools.t3code.yml t3code-tools-setup scripts/update-bundled-runtime-pins.js
 
       - name: Create update pull request
         if: steps.update.outputs.changed == 'true'
@@ -59,6 +59,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
           NODE_VERSION: ${{ steps.update.outputs.node }}
           GIT_VERSION: ${{ steps.update.outputs.git }}
+          PIXI_VERSION: ${{ steps.update.outputs.pixi }}
           OPENSSH_VERSION: ${{ steps.update.outputs.openssh }}
         run: |
           set -euo pipefail
@@ -78,11 +79,11 @@ jobs:
             exit 1
           fi
           git switch -c "$branch"
-          git add com.t3tools.t3code.yml
+          git add com.t3tools.t3code.yml t3code-tools-setup
           git commit -m "chore: update bundled runtime pins"
           git push --force-with-lease origin "$branch"
 
-          body="$(printf 'Updates bundled runtime source pins for the T3 Code Flatpak.\n\n- Node.js: %s\n- Git: %s\n- OpenSSH: %s\n\nThis workflow keeps updates separate from upstream T3 Code AppImage repinning.' "$NODE_VERSION" "$GIT_VERSION" "$OPENSSH_VERSION")"
+          body="$(printf 'Checks bundled runtime source pins and the optional Pixi bootstrap for the T3 Code Flatpak.\n\n- Node.js: %s\n- Git: %s\n- OpenSSH: %s\n- Pixi bootstrap: %s\n\nThis workflow keeps updates separate from upstream T3 Code AppImage repinning.' "$NODE_VERSION" "$GIT_VERSION" "$OPENSSH_VERSION" "$PIXI_VERSION")"
 
           # Use the repository endpoint explicitly, including in contributor
           # forks where PR discovery must not select the parent repository.

@@ -76,6 +76,12 @@ mkdir -p "$app_local_bin"
 export PATH="$local_bin$NPM_CONFIG_PREFIX/bin:/app/bin$tools_path:$PATH"
 unset tools_path tool_bin local_bin app_local_bin
 
+# Include even before setup so new tools work in the installing terminal.
+# Keep existing commands ahead of user-selected Pixi executables.
+export PIXI_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/t3code/pixi"
+export PIXI_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/pixi"
+export PATH="$PATH:$PIXI_HOME/bin"
+
 mkdir -p "$NPM_CONFIG_PREFIX" "$NPM_CONFIG_CACHE"
 
 # Anything written to $HOME outside ~/.var/app/$FLATPAK_ID and the --persist
