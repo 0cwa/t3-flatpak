@@ -215,6 +215,31 @@ full app-private SDK. The `install-java` action honors the selected read-only
 SDK and leaves it unchanged. It never grants host home access,
 `--device=all`, or host command execution.
 
+## Install individual command-line tools
+
+In a T3 Code terminal, run the setup command once, then choose your own
+[Pixi global tools](https://pixi.prefix.dev/latest/global_tools/introduction/).
+For example, install any subset of these four tools:
+
+```sh
+t3code-tools-setup
+pixi global install patch rsync tmux shellcheck
+pixi global list
+pixi global update
+pixi global uninstall tmux
+```
+
+Setup downloads Pixi from GitHub and checks the pinned SHA-256 before
+installing it. Use `"$PIXI_HOME/bin/pixi" self-update` to update this copy of Pixi. T3 Code never
+downloads these tools at startup. Pixi stores its environments and manifest
+under `$XDG_DATA_HOME/t3code/pixi` and caches downloads under
+`$XDG_CACHE_HOME/pixi`. Its bin directory comes last on the terminal and
+agent PATH, so existing commands keep precedence. If another Pixi is first
+on PATH, use `"$PIXI_HOME/bin/pixi"` in place of `pixi` above.
+
+Pixi uses conda-forge by default. Only install packages you trust. They run
+with T3 Code's permissions, including access to mounted projects.
+
 ## Optional tool extensions
 
 Separately maintained tool sets can use the `com.t3tools.t3code.Tools`
@@ -697,7 +722,7 @@ upstream integration change can therefore stop an update with an actionable
 compatibility failure, while ordinary compatible releases publish automatically.
 
 The scheduled `Update Bundled Runtime Pins` workflow keeps the sandbox-local
-Node.js, Git, and OpenSSH source pins current independently from T3 Code
+Node.js, Git, OpenSSH and optional Pixi bootstrap pins current independently from T3 Code
 AppImage releases. It stays within the currently pinned major versions by
 default, validates the updater scripts and launchers, and opens a pull request
 instead of publishing directly to `main`. Use its manual `allow_major` input

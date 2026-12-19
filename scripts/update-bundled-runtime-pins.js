@@ -173,14 +173,37 @@ function validateUpdate(current, next, label) {
   }
 }
 
+async function updatePixi(setup) {
+  const pattern = /^version=(v\d+\.\d+\.\d+)\nsha256=([a-f0-9]{64})$/gm;
+  const pin = pattern.exec(setup);
+  if (!pin) fail("Could not find Pixi bootstrap pin");
+
+  const releases = "https://github.com/prefix-dev/pixi/releases";
+  const latest = await fetch(`${releases}/latest`, { method: "HEAD" });
+  const version = latest.url.split("/").pop();
+  if (!latest.ok || !/^v\d+\.\d+\.\d+$/.test(version)) fail("Unexpected Pixi release URL");
+  if (!allowMajor && majorOf(version) !== majorOf(pin[1])) return { setup, version: pin[1] };
+  validateUpdate({ version: pin[1], major: majorOf(pin[1]) }, { version }, "Pixi");
+  const sums = await fetchText(`${releases}/download/${version}/pixi-x86_64-unknown-linux-musl.tar.gz.sha256`);
+  const sha256 = sums.trim().match(/^([a-f0-9]{64})\s+pixi-x86_64-unknown-linux-musl\.tar\.gz$/)?.[1];
+  assertSha256Hex(sha256, "Pixi");
+  if (version === pin[1] && sha256 !== pin[2]) fail("Pixi digest changed without a new release");
+  console.log(`Pixi: ${pin[1]} -> ${version}`);
+  const updated = replaceExactlyOnce(setup, pattern, `version=${version}\nsha256=${sha256}`, "Pixi");
+  return { setup: updated, version };
+}
+
 async function main() {
+  const setupPath = "t3code-tools-setup";
+  const setup = fs.readFileSync(setupPath, "utf8");
   const original = fs.readFileSync(manifestPath, "utf8");
   const current = readCurrentPins(original);
 
-  const [node, git, openssh] = await Promise.all([
+  const [node, git, openssh, pixi] = await Promise.all([
     latestNode(current.node),
     latestGit(current.git),
     latestOpenSsh(current.openssh),
+    updatePixi(setup),
   ]);
 
   validateUpdate(current.node, node, "Node.js");
@@ -198,18 +221,20 @@ async function main() {
 
   fs.writeFileSync(manifestPath, updated);
 
-  const changed = updated !== original;
+  fs.writeFileSync(setupPath, pixi.setup);
+  const changed = updated !== original || pixi.setup !== setup;
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `node=${node.version}\n`);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `git=${git.version}\n`);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `pixi=${pixi.version}\n`);
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `openssh=${openssh.version}\n`);
   }
 
   console.log(`Node.js: ${current.node.version} -> ${node.version}`);
   console.log(`Git: ${current.git.version} -> ${git.version}`);
   console.log(`OpenSSH: ${current.openssh.version} -> ${openssh.version}`);
-  console.log(changed ? `Updated ${manifestPath}` : `${manifestPath} already has current bundled runtime pins`);
+  console.log(changed ? "Updated runtime pins" : "Runtime pins are current");
 }
 
 main().catch((error) => fail(error.stack || error.message));

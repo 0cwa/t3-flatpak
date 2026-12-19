@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Bootstrap only Pixi. Leave packages and subsequent updates to pixi global.
+set -euo pipefail
+
+version=v0.87.0
+sha256=8b101f60fcd7a3792e5788f92477f9e5d77ab7aa57f30ab25e244fbf7bac6aa7
+
+if (( $# )); then
+    echo "usage: t3code-tools-setup" >&2
+    exit 2
+fi
+if [[ ${FLATPAK_ID:-} != com.t3tools.t3code || ${XDG_DATA_HOME:-} != /* ]]; then
+    echo "Run t3code-tools-setup inside the T3 Code Flatpak." >&2
+    exit 1
+fi
+
+bin="$XDG_DATA_HOME/t3code/pixi/bin"
+if [[ -e "$bin/pixi" || -L "$bin/pixi" ]]; then
+    if [[ -L "$bin/pixi" || ! -f "$bin/pixi" || ! -x "$bin/pixi" ]]; then
+        echo "Cannot install Pixi. Move the conflicting entry at $bin/pixi and retry." >&2
+        exit 1
+    fi
+    echo "Already installed. To update, run: \"$bin/pixi\" self-update"
+    exit 0
+fi
+
+mkdir -p "$bin"
+stage=$(mktemp -d "$bin/.setup.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cd "$stage"
+curl -q --proto '=https' -fsSL -o pixi.tar.gz \
+    "https://github.com/prefix-dev/pixi/releases/download/$version/pixi-x86_64-unknown-linux-musl.tar.gz"
+echo "$sha256  pixi.tar.gz" | sha256sum -c -
+tar -xOzf pixi.tar.gz pixi > binary
+chmod 755 binary
+ln -T binary "$bin/pixi"
+echo "Installed Pixi $version. In a T3 Code terminal, run \"$bin/pixi\" global install PACKAGE..."

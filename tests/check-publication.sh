@@ -18,7 +18,7 @@ case ${1:-} in
         python3 -m py_compile scripts/*.py secret/*.py tests/*.py
         python3 scripts/check-flatpak-security.py
         python3 scripts/check-pages-artifact-contract.py
-        for script in startt3code t3code-android-setup t3code-android-diagnostics t3code-install-provider host-exec/host-exec host-exec/t3code-install-host-exec tests/*.sh; do
+        for script in startt3code t3code-android-setup t3code-android-diagnostics t3code-install-provider t3code-tools-setup host-exec/host-exec host-exec/t3code-install-host-exec tests/*.sh; do
             bash -n "$script"
         done
         for module in scripts/*.js preview/*.mjs android/*.mjs secret/*.cjs tests/*.mjs; do
