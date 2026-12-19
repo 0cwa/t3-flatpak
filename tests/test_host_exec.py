@@ -133,6 +133,7 @@ class HostExecTest(unittest.TestCase):
         replaced = self.install("--replace")
         self.assertEqual(replaced.returncode, 0, replaced.stderr)
         self.assertEqual(os.readlink(self.destination), str(SOURCE / "host-exec"))
+        self.assertEqual([p.name for p in self.destination.parent.iterdir()], ["host-exec"])
 
     def test_rejects_other_app_data_and_existing_symlink(self):
         wrong_app = self.install(env={**self.env, "FLATPAK_ID": "org.example.App"})

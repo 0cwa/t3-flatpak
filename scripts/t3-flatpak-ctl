@@ -83,6 +83,14 @@ def scan_bin_dir(directory, label):
 
 
 def host_exec_state(installed, packaged):
+    if installed.is_symlink():
+        try:
+            target = os.readlink(installed)
+        except OSError:
+            return "unknown"
+        if target == str(packaged):
+            return "linked" if installed.is_file() else "broken_link"
+        return "foreign_link" if installed.exists() else "broken_link"
     try:
         current = installed.read_bytes()
     except FileNotFoundError:
@@ -90,7 +98,7 @@ def host_exec_state(installed, packaged):
     except OSError:
         return "unknown"
     try:
-        return "current" if current == packaged.read_bytes() else "different"
+        return "copied" if current == packaged.read_bytes() else "different"
     except OSError:
         return "unknown"
 
@@ -640,11 +648,32 @@ def doctor(scope):
             "The installed host-exec differs from this build's copy, so it may be outdated",
             f"Save any customizations, then run: flatpak run {scope} --command=t3code-install-host-exec {APP} --replace",
         ))
-    elif host_exec == "current":
+    elif host_exec == "copied":
+        checks.append(make_check(
+            "host_exec_shim",
+            "warning",
+            "The installed host-exec is a static copy and will not update with the app",
+            f"Run: flatpak run {scope} --command=t3code-install-host-exec {APP} --replace",
+        ))
+    elif host_exec == "broken_link":
+        checks.append(make_check(
+            "host_exec_shim",
+            "warning",
+            "The installed host-exec symlink is broken",
+            f"Remove the broken host-exec symlink, then run: flatpak run {scope} --command=t3code-install-host-exec {APP}",
+        ))
+    elif host_exec == "foreign_link":
+        checks.append(make_check(
+            "host_exec_shim",
+            "warning",
+            "The installed host-exec is a symlink to another path, not this build's shim",
+            f"Inspect or remove the symlink, then run: flatpak run {scope} --command=t3code-install-host-exec {APP}",
+        ))
+    elif host_exec == "linked":
         checks.append(make_check(
             "host_exec_shim",
             "ok",
-            "The installed host-exec matches this build",
+            "The installed host-exec links to this build",
         ))
     else:
         checks.append(make_check(

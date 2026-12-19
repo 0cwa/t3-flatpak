@@ -48,7 +48,10 @@ fi
 
 mkdir -p -- "$bin"
 if "$replace"; then
-    ln -sfT -- "$packaged" "$destination"
+    staged_dir=$(mktemp -d -- "$bin/.host-exec.XXXXXXXX")
+    trap 'rm -rf -- "$staged_dir"' EXIT
+    ln -s -- "$packaged" "$staged_dir/host-exec"
+    mv -fT -- "$staged_dir/host-exec" "$destination"
 else
     ln -sT -- "$packaged" "$destination"
 fi
