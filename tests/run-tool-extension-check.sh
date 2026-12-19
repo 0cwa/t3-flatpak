@@ -185,6 +185,7 @@ expected_ids = {
     "persistent_dirs",
     "provider_broken_links",
     "provider_shadowed",
+    "host_exec_shim",
     "ssh_agent",
     "github_remote_protocol",
     "running_build_stale",
@@ -194,7 +195,7 @@ report = json.loads(Path(sys.argv[1]).read_text())
 assert report["ok"] is True, report
 assert report["installation"] == "user"
 actual_ids = [item["id"] for item in report["checks"]]
-assert len(actual_ids) == 8 and set(actual_ids) == expected_ids, actual_ids
+assert len(actual_ids) == len(expected_ids) and set(actual_ids) == expected_ids, actual_ids
 PY
 
 local_bin_dir="$HOME/.var/app/$app/.local/bin"

@@ -82,6 +82,27 @@ def scan_bin_dir(directory, label):
     return broken, valid_files
 
 
+def host_exec_state(installed, packaged):
+    if installed.is_symlink():
+        try:
+            target = os.readlink(installed)
+        except OSError:
+            return "unknown"
+        if target == str(packaged):
+            return "linked" if installed.is_file() else "broken_link"
+        return "foreign_link" if installed.exists() else "broken_link"
+    try:
+        current = installed.read_bytes()
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "unknown"
+    try:
+        return "copied" if current == packaged.read_bytes() else "different"
+    except OSError:
+        return "unknown"
+
+
 def main():
     check_ssh = len(sys.argv) > 1 and sys.argv[1] == "1"
     env = {**os.environ, "LC_ALL": "C"}
@@ -205,6 +226,10 @@ def main():
         "gh_protocol": gh_protocol,
         "github_ssh_repos": github_ssh_repos,
         "state_db": state_db,
+        "host_exec": host_exec_state(
+            npm_prefix / "bin" / "host-exec",
+            Path("/app/lib/t3-host-exec/host-exec"),
+        ),
     }))
 
 
@@ -613,6 +638,50 @@ def doctor(scope):
             "provider_shadowed",
             "ok",
             "No shadowed binaries between ~/.local/bin and npm-global/bin",
+        ))
+
+    host_exec = probe_data.get("host_exec")
+    if host_exec == "different":
+        checks.append(make_check(
+            "host_exec_shim",
+            "warning",
+            "The installed host-exec differs from this build's copy, so it may be outdated",
+            f"Save any customizations, then run: flatpak run {scope} --command=t3code-install-host-exec {APP} --replace",
+        ))
+    elif host_exec == "copied":
+        checks.append(make_check(
+            "host_exec_shim",
+            "warning",
+            "The installed host-exec is a static copy and will not update with the app",
+            f"Run: flatpak run {scope} --command=t3code-install-host-exec {APP} --replace",
+        ))
+    elif host_exec == "broken_link":
+        checks.append(make_check(
+            "host_exec_shim",
+            "warning",
+            "The installed host-exec symlink is broken",
+            f"Remove the broken host-exec symlink, then run: flatpak run {scope} --command=t3code-install-host-exec {APP}",
+        ))
+    elif host_exec == "foreign_link":
+        checks.append(make_check(
+            "host_exec_shim",
+            "warning",
+            "The installed host-exec is a symlink to another path, not this build's shim",
+            f"Inspect or remove the symlink, then run: flatpak run {scope} --command=t3code-install-host-exec {APP}",
+        ))
+    elif host_exec == "linked":
+        checks.append(make_check(
+            "host_exec_shim",
+            "ok",
+            "The installed host-exec links to this build",
+        ))
+    else:
+        checks.append(make_check(
+            "host_exec_shim",
+            "info",
+            "Optional host-exec is not installed"
+            if host_exec == "missing"
+            else "Could not compare host-exec with this build's copy",
         ))
 
     if not check_ssh:

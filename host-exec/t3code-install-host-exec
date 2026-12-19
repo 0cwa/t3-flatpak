@@ -31,22 +31,28 @@ app_data="$HOME/.var/app/com.t3tools.t3code/data"
 prefix="$app_data/npm-global"
 bin="$prefix/bin"
 destination="$bin/host-exec"
+installer=$(readlink -f -- "${BASH_SOURCE[0]}")
+# Link to the packaged shim, so app updates also update host-exec.
+packaged="${installer%/*}/host-exec"
 [[ ! -L "$prefix" && ! -L "$bin" ]] ||
     fail 'Refusing to install through a symlink.'
+if [[ -L "$destination" && "$(readlink -- "$destination")" == "$packaged" ]]; then
+    printf '%s already links to the packaged host-exec.\n' "$destination"
+    exit 0
+fi
 if [[ -e "$destination" || -L "$destination" ]]; then
     [[ -f "$destination" && ! -L "$destination" ]] ||
         fail 'The existing host-exec is not a regular file.'
     "$replace" || fail 'host-exec already exists. Use --replace to update it.'
 fi
 
-installer=$(readlink -f -- "${BASH_SOURCE[0]}")
 mkdir -p -- "$bin"
-staged=$(mktemp -- "$bin/.host-exec.XXXXXXXX")
-trap 'rm -f -- "$staged"' EXIT
-install -m 0755 -- "${installer%/*}/host-exec" "$staged"
 if "$replace"; then
-    mv -fT -- "$staged" "$destination"
+    staged_dir=$(mktemp -d -- "$bin/.host-exec.XXXXXXXX")
+    trap 'rm -rf -- "$staged_dir"' EXIT
+    ln -s -- "$packaged" "$staged_dir/host-exec"
+    mv -fT -- "$staged_dir/host-exec" "$destination"
 else
-    ln -T -- "$staged" "$destination"
+    ln -sT -- "$packaged" "$destination"
 fi
 printf 'Installed %s. The Flatpak permissions are unchanged.\n' "$destination"

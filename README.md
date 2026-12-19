@@ -102,7 +102,7 @@ permissions due to its launch options.
 `doctor` (and `doctor --json`) runs read-only, offline checks against the
 installed app, effective permissions, running instances, and a short probe
 inside a fresh sandbox (required `--persist` directories, broken or shadowed
-provider binaries, sandbox `ssh-auth` reachability when enabled, GitHub
+provider binaries, an outdated or static `host-exec` shim, sandbox `ssh-auth` reachability when enabled, GitHub
 SSH/HTTPS remote mismatches under `~/.t3/projects`, stale running builds, and
 `statev2.sqlite` disk usage). It exits `0` when there are no errors (including
 warnings and info notes) and `1` when any error is found.
@@ -133,8 +133,22 @@ your host user's access, so use it only for commands you trust.
 Run `host-exec pwd` in a T3 Code shell to check the working directory on the
 host. The shim maps app-private persisted directories, including T3 worktrees,
 when the sandbox reports the home path as either `/home/…` or `/var/home/…`.
-To replace an existing shim, save any local customizations and rerun the
-installer with `--replace` after the app ID.
+The installer links to the shim inside the app, so app updates also update it.
+Older installs are separate copies. To replace one, save any local
+customizations and rerun the installer with `--replace` after the app ID.
+
+Under the default sandbox permissions, `~/.local/bin` is app-private and
+separate from the host's `~/.local/bin` (if you grant `--filesystem=home`,
+the launcher omits `~/.local/bin` from `PATH`). A command that `host-exec`
+installs into the host's `~/.local/bin` works through `host-exec` but is
+missing inside T3 Code. If it is a script in a directory T3 Code can already
+read, link it from a T3 Code shell without `host-exec`:
+
+```bash
+ln -s "/path/to/my-tool/my-script.sh" "$HOME/.local/bin/my-tool"
+```
+
+The script then runs inside the sandbox with T3 Code's bundled tools and paths.
 
 ## Optional Android emulator
 

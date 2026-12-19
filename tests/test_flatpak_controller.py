@@ -197,6 +197,7 @@ class ControllerTest(unittest.TestCase):
             "ssh_returncode": None,
             "gh_protocol": "https",
             "github_ssh_repos": [],
+            "host_exec": "missing",
             "state_db": {
                 "exists": True,
                 "size_bytes": 10 * 1024 * 1024,
@@ -248,6 +249,7 @@ class ControllerTest(unittest.TestCase):
                 "persistent_dirs",
                 "provider_broken_links",
                 "provider_shadowed",
+                "host_exec_shim",
                 "ssh_agent",
                 "github_remote_protocol",
                 "running_build_stale",
@@ -529,6 +531,36 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(data["github_ssh_repos"], ["scheme-ssh-repo", "scp-ssh-repo"])
         self.assertNotIn("rewritten-repo", data["github_ssh_repos"])
         self.assertNotIn("super-secret-pat", raw)
+
+    def test_doctor_reports_host_exec_states(self):
+        probe = {"__name__": "probe"}
+        exec(ctl.SANDBOX_PROBE, probe)
+        packaged = self.root / "packaged-host-exec"
+        packaged.write_text("new\n")
+        other = self.root / "other-host-exec"
+        other.write_text("other\n")
+        self._set_doctor_permissions()
+        self._clear_running_instances()
+        cases = (
+            ("missing", "info", None, False),
+            ("different", "warning", lambda p: p.write_text("old\n"), True),
+            ("copied", "warning", lambda p: p.write_text("new\n"), True),
+            ("broken_link", "warning", lambda p: p.symlink_to(self.root / "nonexistent"), False),
+            ("foreign_link", "warning", lambda p: p.symlink_to(other), False),
+            ("linked", "ok", lambda p: p.symlink_to(packaged), False),
+        )
+        for state, level, setup, expects_replace in cases:
+            with self.subTest(state=state):
+                installed = self.root / f"installed-host-exec-{state}"
+                if setup is not None:
+                    setup(installed)
+                self.assertEqual(probe["host_exec_state"](installed, packaged), state)
+                data = self._base_probe_data(host_exec=state)
+                with mock.patch.object(ctl, "run_sandbox_probe", return_value=(data, None)):
+                    result = self.run_ctl("doctor", "--json", succeeds=True)
+                check = self._checks_by_id(json.loads(result.stdout))["host_exec_shim"]
+                self.assertEqual(check["level"], level)
+                self.assertEqual("--replace" in (check["fix"] or ""), expects_replace)
 
     def test_sandbox_probe_state_db_size(self):
         sandbox_home = self.root / "sandbox-db"
