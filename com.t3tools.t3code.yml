@@ -92,8 +92,8 @@ modules:
       - ln -s ../lib/nodejs/bin/corepack /app/bin/corepack
     sources:
       - type: archive
-        url: https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz
-        sha256: 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+        url: https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz
+        sha256: e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
         only-arches: [x86_64]
 
   - name: git
@@ -103,8 +103,8 @@ modules:
       - make prefix=/app NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_PERL=YesPlease NO_RUST=YesPlease install
     sources:
       - type: archive
-        url: https://cdn.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz
-        sha256: f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
+        url: https://cdn.kernel.org/pub/software/scm/git/git-2.98.0.tar.xz
+        sha256: e47d8a27b093a7f1c3bb7dd0b11af9a9f187b14b62349033f45e7e3c7ad15725
 
   - name: gh
     buildsystem: simple
