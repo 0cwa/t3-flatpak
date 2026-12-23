@@ -354,10 +354,13 @@ PR_WATCH_OWED_BEFORE_014 = (
     '\t\tconst owed = !gateFailed && told.length > 0 ? checks.filter((check) => check.required !== true && owedChecks.includes(check.name)).map((check) => check.name) : [];\n'
 )
 
+# Jobs behind `needs:` appear only after an earlier job finishes. Keep adding
+# pending optional checks to the owed list, or their completion never wakes.
 PR_WATCH_COMPLETION_REPLACEMENTS = (
     (
         '\t\tconst settled = failed.length === 0 && awaitingApproval.length === 0 && checks.every((check) => check.status !== "pending");\n'
         '\t\towedChecks = owed;',
+        '\t\tif (passedNow) owedChecks = [.../* @__PURE__ */ new Set([...owedChecks, ...checks.filter((check) => check.required !== true && check.status === "pending").map((check) => check.name)])];\n'
         '\t\tconst settled = owedChecks.length > 0 && owedChecks.every((name) => {\n'
         '\t\t\tconst matching = checks.filter((check) => check.name === name);\n'
         '\t\t\treturn matching.length > 0 && matching.every((check) => check.status !== "pending" && check.status !== "action-required");\n'
@@ -411,7 +414,9 @@ MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
         ),
         lambda match: (
             f'{match["prefix"]}'
-            f'{match["settled"]}={match["owedChecks"]}.length>0&&{match["owedChecks"]}.every(__name=>{{'
+            f'{match["settled"]}=({match["passedNow"]}&&({match["owedChecks"]}=[...new Set([...{match["owedChecks"]},'
+            f'...{match["checks"]}.filter(__check=>__check.required!==!0&&__check.status==="pending").map(__check=>__check.name)])]),'
+            f'{match["owedChecks"]}.length>0)&&{match["owedChecks"]}.every(__name=>{{'
             f'let __matching={match["checks"]}.filter(__check=>__check.name===__name);'
             f'return __matching.length>0&&__matching.every(__check=>'
             f'__check.status!=="pending"&&__check.status!=="action-required")}});'

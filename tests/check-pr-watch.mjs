@@ -35,7 +35,8 @@ await runPromise(t.gen(function* () {
     body: "Review completed", createdAt: new Date(Date.parse(now) + 1).toISOString(),
     editedAt: null, path: null, reviewState: null, url: null };
   const pullRequests = {
-    watchFingerprint: () => t.succeed({ status, remarks: hasComment ? "new-comment" : "unchanged" }),
+    // Like GitHub, the fingerprint changes when any check does, required or not.
+    watchFingerprint: () => t.succeed({ status: [status, ...optionalChecks.map(check => check.status)].join(" "), remarks: hasComment ? "new-comment" : "unchanged" }),
     invalidate: () => t.succeed(undefined),
     detail: () => detailFails ? t.fail(new Error("Check endpoint unavailable")) : t.succeed({
       state: "open", headSha: "abc123", baseBranch: "main", mergeability: "mergeable",
@@ -125,6 +126,32 @@ await runPromise(t.gen(function* () {
   reactor = yield* make();
   yield* reactor.sweep;
   assert.equal(wakes.length, 2, "Completion is reported once across restart");
+
+  // Jobs behind `needs:` appear only once an earlier job has finished.
+  const optional = (name, checkStatus) => ({ name, status: checkStatus, required: false, url: null });
+  for (const gap of [false, true]) {
+    watch = initialWatch();
+    wakes.length = 0;
+    optionalChecks = [optional("Debug APK", "pending")];
+    reactor = yield* make();
+    yield* reactor.sweep;
+    assert.equal(wakes.length, 1);
+    optionalChecks = [optional("Debug APK", "success")];
+    if (gap) {
+      yield* reactor.sweep;
+      assert.equal(wakes.length, 2, "Everything listed so far has finished");
+    }
+    const before = wakes.length;
+    optionalChecks.push(optional("Emulator UI", "pending"));
+    yield* reactor.sweep;
+    assert.equal(wakes.length, before, "A pending late job must not be reported as finished");
+    optionalChecks[1].status = "success";
+    yield* reactor.sweep;
+    assert.equal(wakes.length, before + 1, "A late job must wake when it finishes");
+    assert.match(wakes[before].text, /Emulator UI: success/);
+    yield* reactor.sweep;
+    assert.equal(wakes.length, before + 1, "A late job is reported once");
+  }
 
 }));
 const queued = { type: "queue_after_active" };
