@@ -3,7 +3,7 @@
   <id>com.t3tools.t3code</id>
 
   <name>T3 Code</name>
-  <summary>AI coding editor from T3 Tools</summary>
+  <summary>Run your coding agents in one place</summary>
 
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
@@ -14,12 +14,30 @@
     <control>touch</control>
   </supports>
 
+  <developer id="com.t3tools">
+    <name>T3 Tools</name>
+  </developer>
   <description>
-    <p>
-      T3 Code is a desktop coding editor from T3 Tools with built-in AI assistance.
-    </p>
+    <p>T3 Code runs the coding agents on your computer and gives them one fast interface. It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi and other agents, using the accounts you are already signed in to.</p>
+    <ul>
+      <li>Switch models in the middle of a thread, or let one agent hand work to another</li>
+      <li>Give each thread its own Git worktree, review the changes, then commit, push and open a pull request</li>
+      <li>Follow the same threads from the desktop, the web or your phone</li>
+      <li>Run agents on other machines over your network</li>
+    </ul>
+    <p>This is an unofficial community build.</p>
   </description>
 
   <launchable type="desktop-id">com.t3tools.t3code.desktop</launchable>
-  <url type="homepage">https://github.com/pingdotgg/t3code</url>
+  <url type="homepage">https://t3.codes</url>
+  <url type="bugtracker">https://github.com/0cwa/t3-flatpak/issues</url>
+  <url type="help">https://github.com/pingdotgg/t3code/tree/main/docs/user</url>
+  <url type="vcs-browser">https://github.com/pingdotgg/t3code</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Work with coding agents on the desktop and the phone</caption>
+      <image>https://0cwa.github.io/flatpaks/screenshots/com.t3tools.t3code/threads.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
 </component>
