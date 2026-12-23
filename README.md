@@ -41,7 +41,7 @@ These are all `finish-args` in `com.t3tools.t3code.yml`:
 | Host GPG agent, `.gnupg`, and `gpg` | `--socket=gpg-agent --persist=.gnupg` override ([Optional GPG-agent access](#optional-gpg-agent-access)) |
 | Host command execution | Authorize `org.freedesktop.Flatpak`, then install `host-exec` ([Optional host command shim](#optional-host-command-shim)) |
 | Host keyring D-Bus names | Not needed; uses the Secret Portal ([`docs/flatpak-security.md`](docs/flatpak-security.md)) |
-| Host `~/.ssh`, `~/.gnupg`, `~/.local/bin`, tool dotfiles | Never mounted; app-private copies persist ([Persistent data](#persistent-data)) |
+| Host `~/.ssh`, `~/.gnupg`, `~/.local/bin`, tool dotfiles | Not mounted by default; app-private `.ssh` and `.local/bin` persist, `.gnupg` only with the override above ([Persistent data](#persistent-data)) |
 | Provider CLIs and Antigravity | Install explicitly ([Provider CLIs](#provider-clis), [Google Antigravity](#google-antigravity)) |
 | Android SDK and Java | Install or mount read-only ([Optional Android emulator](#optional-android-emulator)) |
 | Pixi and `Tools` extensions | Install explicitly ([CLI tools](#install-individual-command-line-tools), [Extensions](#optional-tool-extensions)) |
