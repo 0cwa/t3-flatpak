@@ -4,11 +4,83 @@
 
 It is still technically the upstream AppImage payload, installed into a Flatpak wrapper for immutable and atomic systems. This repository is based on the packaging pattern used by the [Vesktop Flathub repo](https://github.com/flathub/dev.vencord.Vesktop).
 
+## How this Flatpak is configured
+
+### Base and changes from upstream
+
+- **Upstream payload and runtime:** Built from the pinned `x86_64` T3 Code AppImage in `com.t3tools.t3code.yml` (branch `master`), running on `org.freedesktop.Platform//26.08` with `org.electronjs.Electron2.BaseApp//26.08`. Launched via `startt3code` and `zypak-wrapper`.
+- **Flatpak-managed updates:** Deletes Electron's `app-update.yml` and `dev-app-update.yml` from the extracted AppImage so updates arrive only through Flatpak (see [CI and update maintenance](#ci-and-update-maintenance)).
+- **Desktop integration:** Edits `t3code.desktop` to run `startt3code %U`, use the `com.t3tools.t3code` icon ID, add `x-scheme-handler/t3code`, and remove `x-scheme-handler/t3code-dev`. Verifies Electron's `EnableEmbeddedAsarIntegrityValidation` fuse is off, then rewrites `com.t3tools.T3Code.desktop` to `com.t3tools.t3code.desktop` inside `app.asar` (updating per-file integrity hashes) so Wayland compositors match the window to the exported desktop entry.
+- **Integration patches (`scripts/patch-preview-browser.py`):** Every required site must match once or the build fails before modifying `app.asar`:
+  - **Preview browser isolation:** Wraps both server-side preview browser paths in a reduced child Flatpak sandbox via `/app/lib/t3-preview/` (`adapter.mjs`, `launch.mjs`, `paths.mjs`, `supervisor.mjs`) (see [Preview browser](#preview-browser)).
+  - **Secret storage:** Wraps Electron's `safeStorage` via `/app/lib/t3-secret/safe-storage.cjs` and `portal-secret.py` so it falls back to the app-scoped XDG Secret Portal (`org.freedesktop.portal.Secret`) without keyring D-Bus permissions (see [`docs/flatpak-security.md`](docs/flatpak-security.md)).
+  - **Android device hub:** Preloads `/app/lib/t3-android/device-hub.mjs` into the reviewed `expo-device-hub` version (`0.26.1`) for still screenshots without starting video streaming and ADB fallbacks for emulator name/shutdown, and replaces the missing-SDK error with Flatpak setup instructions (see [Optional Android emulator](#optional-android-emulator)).
+  - **PR watch:** Tracks and reports optional checks that appear late after required checks pass, and validates upstream's goal-delivery routing contract.
+- **Launcher (`startt3code`):** Sets a non-symlinked `TMPDIR` under `$XDG_RUNTIME_DIR/app/com.t3tools.t3code` (fallback `/tmp`) for Codex's `--output-last-message`, passes Wayland flags (see [Wayland](#wayland)), wires up app-private `PATH` entries and optional Android/Java/Pixi/extension variables (see [Sandbox runtime tools](#sandbox-runtime-tools)), and steers `CLAUDE_CONFIG_DIR`, global Git config, and `HISTFILE` into persistent storage (see [Persistent data](#persistent-data)).
+- **Bundled runtime tools:** Real sandbox-local binaries in `/app/bin` (not host wrappers): `node`, `npm`, `npx`, `corepack`, `git`, `make`, OpenSSH client tools (`ssh`, `scp`, `sftp`, `ssh-add`, `ssh-agent`, `ssh-keygen`, `ssh-keyscan`), `gh`, `glab`, `tea`, and static GPL `ffmpeg` with `libx264` (see [Sandbox runtime tools](#sandbox-runtime-tools) and [Optional Android emulator](#optional-android-emulator)).
+
+### Default permissions
+
+These are all `finish-args` in `com.t3tools.t3code.yml`:
+
+| Permission | Why |
+|---|---|
+| `--device=dri` | GPU rendering for Electron compositing and animations (see [Graphics acceleration](#graphics-acceleration)) |
+| `--device=kvm` | Hardware acceleration for the optional Android emulator (see [Optional Android emulator](#optional-android-emulator)) |
+| `--socket=wayland` | Native Wayland display (see [Wayland](#wayland)) |
+| `--socket=fallback-x11` | X11 display when no Wayland session is available |
+| `--socket=pulseaudio` | Microphone input in Electron |
+| `--share=ipc` | Shared memory for X11 and Electron |
+| `--share=network` | Provider APIs, Git remotes, local dev servers, and preview browser networking |
+| `--env=GTK_USE_PORTAL=1` | Portal-based file pickers instead of broad filesystem access |
+| `--env=T3CODE_SERVER_BROWSER_SANDBOX=0` | Disables Chrome's inner sandbox inside Flatpak while keeping the separate child browser sandbox (see [Preview browser](#preview-browser)) |
+| `--env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons` | Host cursor themes on Wayland |
+| `--persist=.t3`, `.agents`, `.pi`, `.gemini`, `.codex`, `.claude`, `.ssh`, `.local/bin` | Maps those home-relative paths into `~/.var/app/com.t3tools.t3code/` (see [Persistent data](#persistent-data)) |
+
+### Left out by default
+
+| What is omitted | How to turn it on |
+|---|---|
+| Project directories (`home` / `host` filesystems) | Explicit per-directory `--filesystem` override (see [Project access](#project-access)) |
+| Host SSH agent (`--socket=ssh-auth`) | `flatpak override --user --socket=ssh-auth com.t3tools.t3code` (see [Optional SSH-agent access](#optional-ssh-agent-access)) |
+| Host GPG agent (`--socket=gpg-agent`), `.gnupg` persistence, and GnuPG binary | `flatpak override --user --socket=gpg-agent --persist=.gnupg com.t3tools.t3code`; `gpg` is not bundled (see [Optional GPG-agent access](#optional-gpg-agent-access)) |
+| Host command execution (`org.freedesktop.Flatpak`) | Authorize the portal talk name manually, then run `t3code-install-host-exec` (see [Optional host command shim](#optional-host-command-shim)) |
+| Unscoped host keyring D-Bus names (`org.freedesktop.secrets`, `org.kde.kwalletd*`) | Not needed; uses the app-scoped XDG Secret Portal (see [`docs/flatpak-security.md`](docs/flatpak-security.md)) |
+| Host `~/.ssh`, `~/.gnupg`, `~/.local/bin`, `~/.pi`, `~/.gemini`, `~/.t3`, `~/.agents`, `~/.codex`, `~/.claude` | Never mounted; sandbox-local equivalents persist inside app data (see [Persistent data](#persistent-data)) |
+| Provider CLIs and Antigravity runtime | Install with `t3code-install-provider`, Anthropic's native installer, or **Settings > Providers** (see [Provider CLIs](#provider-clis) and [Google Antigravity](#google-antigravity)) |
+| Android SDK and Java | Install with `t3code-android-setup` or mount a read-only host SDK (see [Optional Android emulator](#optional-android-emulator)) |
+| Extra CLI tools and `com.t3tools.t3code.Tools` extensions (`no-autodownload: true`) | Bootstrap Pixi with `t3code-tools-setup` or install matching `26.08` extensions explicitly (see [Install individual command-line tools](#install-individual-command-line-tools) and [Optional tool extensions](#optional-tool-extensions)) |
+
+### Helper commands
+
+| Command | Run from | What it does |
+|---|---|---|
+| `t3code-install-provider {codex\|claude\|opencode\|pi}` | Inside Flatpak | Installs the mapped npm provider package into `npm-global` (`pi` uses `--ignore-scripts`) (see [Provider CLIs](#provider-clis)) |
+| `t3code-tools-setup` | Inside Flatpak (terminal) | Downloads and verifies pinned Pixi into `$XDG_DATA_HOME/t3code/pixi/bin` (see [Install individual command-line tools](#install-individual-command-line-tools)) |
+| `t3code-android-setup [setup\|install-java\|diagnostics]` | Inside Flatpak | Installs pinned Microsoft JDK 17 and Android command-line tools/SDK packages, or runs diagnostics (see [Optional Android emulator](#optional-android-emulator)) |
+| `t3code-android-diagnostics` | Inside Flatpak | Shorthand for `t3code-android-setup diagnostics` |
+| `t3code-install-host-exec [--replace]` | Inside Flatpak | Symlinks `npm-global/bin/host-exec` to `/app/lib/t3-host-exec/host-exec`; adds no permissions (see [Optional host command shim](#optional-host-command-shim)) |
+| `scripts/t3-flatpak-ctl {status\|doctor\|check-path\|plan}` | Host (this repo) | Read-only checks for manifest, overrides, running instances, health, path access, and previewed commands (see [Inspect permissions and tool extensions](#inspect-permissions-and-tool-extensions)) |
+
+### Where data is stored
+
+All app data, persisted home subdirectories, XDG directories, npm globals, Android SDK/Java/AVDs, Pixi environments, and bash history stay under `~/.var/app/com.t3tools.t3code/`. Everything else in the sandbox `$HOME` is discarded on exit. Host dotfiles are separate unless `--filesystem=home` is granted. See [Persistent data](#persistent-data) for the full table.
+
+### How it is updated
+
+- **Application:** Installed from the signed GitHub Pages repo (`https://0cwa.github.io/t3-flatpak/`) and updated with `flatpak update --user com.t3tools.t3code`. Upstream Electron auto-updating is removed. An hourly GitHub Actions workflow checks stable `pingdotgg/t3code` releases, validates source and installed checks on each candidate, then pushes to `main`, tags `t3code-v…`, and dispatches release and Pages publishing (see [Installation and automatic updates](#installation-and-automatic-updates) and [CI and update maintenance](#ci-and-update-maintenance)).
+- **Bundled runtimes:** A weekly workflow opens a pull request updating Node.js, Git, OpenSSH, and the Pixi bootstrap pin within their current major versions (unless `allow_major` is set); `gh`, `glab`, `tea`, `make`, `ffmpeg`, and `x264` are pinned in `com.t3tools.t3code.yml` and not updated by that workflow.
+- **Optional user installs:** Provider CLIs, Antigravity, Pixi and its packages, and Android SDK packages update through their own settings or commands rather than Flatpak updates.
+
 ## Wayland
 
-T3 Code runs natively on Wayland when launched from a Wayland session. X11 is still
-available as a fallback on non-Wayland sessions through Flatpak's `fallback-x11`
-socket.
+T3 Code runs natively on Wayland when launched from a Wayland session, with
+`startt3code` passing `--ozone-platform-hint=auto`, `--enable-wayland-ime`, and
+`--wayland-text-input-version=3` (plus `--disable-gpu-sandbox` when
+`/dev/nvidia0` is present). The build also rewrites the desktop name inside
+`app.asar` to `com.t3tools.t3code.desktop` so compositors match the window to
+the exported desktop entry. X11 is still available as a fallback on non-Wayland
+sessions through Flatpak's `fallback-x11` socket.
 
 ## Graphics acceleration
 
@@ -48,9 +120,13 @@ that block user namespaces, previews fail rather than retrying without isolation
 
 ## Sandbox
 
-The default sandbox grants display, IPC, network, portal-based file picking, and
-cursor theme access. It does not grant access to the full home directory, SSH
-agent, host command execution, host private keys, or broad host filesystems.
+The default sandbox grants display (Wayland with X11 fallback), GPU (`--device=dri`),
+KVM (`--device=kvm`), PulseAudio microphone input (`--socket=pulseaudio`), IPC,
+network, portal-based file picking, cursor theme access,
+`T3CODE_SERVER_BROWSER_SANDBOX=0`, and app-private `--persist` directories (see
+[Default permissions](#default-permissions)). It does not grant access to the
+full home directory, SSH agent, GPG agent, host command execution, unscoped host
+keyrings, host private keys, or broad host filesystems.
 SSH-agent and GPG-agent access are available through explicit user overrides
 described below. These are optional authentication permissions, not requirements
 for launching T3 Code or using every provider.
@@ -60,15 +136,25 @@ Project directory access still requires an explicit per-path override.
 
 ## Sandbox runtime tools
 
-The Flatpak bundles sandbox-local `node`, `npm`, `npx`, `corepack`, `git`, `make`, OpenSSH client tools, and the `gh`, `glab`, and `tea` hosting CLIs. These are real binaries inside `/app`, not host wrappers. The launcher adds the app-private `~/.local/bin` to `PATH`, never the host's. The manifest does not grant host command execution, home access, or SSH-agent access.
+The Flatpak bundles sandbox-local `node`, `npm`, `npx`, `corepack`, `git`, `make`, OpenSSH client tools, the `gh`, `glab`, and `tea` hosting CLIs, and static GPL `ffmpeg` with `libx264` (see [Optional Android emulator](#optional-android-emulator) for license details). These are real binaries inside `/app`, not host wrappers. The launcher adds the app-private `~/.local/bin` to `PATH`, never the host's. The manifest does not grant host command execution, home access, or SSH-agent access.
 
-The launcher configures npm globals and cache under T3 Code app data:
+The launcher configures a non-symlinked `TMPDIR` (the resolved
+`$XDG_RUNTIME_DIR/app/com.t3tools.t3code`, falling back to `/tmp`, so Codex's
+`--output-last-message` does not reject a symlinked parent directory), npm
+globals and cache under T3 Code app data, optional Pixi and tool extension
+directories, and Android/Java directories when present:
 
 ```bash
 NPM_CONFIG_PREFIX=${XDG_DATA_HOME:-$HOME/.local/share}/npm-global
 NPM_CONFIG_CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/npm
-PATH=$HOME/.local/bin:$NPM_CONFIG_PREFIX/bin:/app/bin:$PATH
+PATH=$HOME/.local/bin:$NPM_CONFIG_PREFIX/bin:/app/bin:/app/tools/*/bin:$PATH:$PIXI_HOME/bin
 ```
+
+When `JAVA_HOME` (or `$XDG_DATA_HOME/t3code/android/java/current`) is available,
+the launcher prepends `$JAVA_HOME/bin`. When `ANDROID_HOME` (or
+`ANDROID_SDK_ROOT` or `$XDG_DATA_HOME/t3code/android/sdk/current`) is available,
+it prepends `$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator` and appends
+`$ANDROID_HOME/cmdline-tools/latest/bin`.
 
 Inside the sandbox, `$HOME/.local/bin` is app-private storage
 (`~/.var/app/com.t3tools.t3code/.local/bin`), not the host directory. If an
@@ -131,9 +217,17 @@ host portal denies the shim's requests. An authorized shim runs commands with
 your host user's access, so use it only for commands you trust.
 
 Run `host-exec pwd` in a T3 Code shell to check the working directory on the
-host. The shim maps app-private persisted directories, including T3 worktrees,
-when the sandbox reports the home path as either `/home/…` or `/var/home/…`.
-The installer links to the shim inside the app, so app updates also update it.
+host. The shim runs commands with `flatpak-spawn --host --watch-bus` inside
+`/bin/bash -lc`, prepending `/home/linuxbrew/.linuxbrew/bin`,
+`/home/linuxbrew/.linuxbrew/sbin`, `$HOME/.local/bin`, and
+`$HOME/.microsandbox/bin` to `PATH`. It maps `.t3`, `.pi`, `.gemini`, `.codex`,
+`.claude`, `.ssh`, `.agents`, `.agent-private`, and `.local/bin` (when the
+sandbox path matches the app-private directory), including T3 worktrees, when
+the sandbox reports the home path under either the logical or physical path
+(such as `/home/…` or `/var/home/…`). Note that `.agent-private` is not
+currently a `--persist` entry in `com.t3tools.t3code.yml`.
+The installer symlinks `npm-global/bin/host-exec` to
+`/app/lib/t3-host-exec/host-exec` inside the app, so app updates also update it.
 Older installs are separate copies. To replace one, save any local
 customizations and rerun the installer with `--replace` after the app ID.
 
@@ -209,7 +303,14 @@ flatpak run --command=t3code-android-setup com.t3tools.t3code install-java
 ```
 
 The launcher honors explicit `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `JAVA_HOME`,
-and Android state-directory variables. Setup refuses to alter an SDK or Java
+and Android state-directory variables. When `ANDROID_HOME` is active, it also
+prepends `-gpu swangle` to `EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS` (unless already
+present) so explicit user GPU options later in that variable still win. The
+packaged `android/device-hub.mjs` preload hook adds still screenshots without
+starting the video stream and ADB fallbacks for emulator name lookup and
+shutdown for the reviewed `expo-device-hub` version (`0.26.1`).
+`t3code-android-setup` accepts `setup` (default), `install-java`, and
+`diagnostics`. Setup refuses to alter an SDK or Java
 selected by an external override; clear those variables before installing the
 full app-private SDK. The `install-java` action honors the selected read-only
 SDK and leaves it unchanged. It never grants host home access,
@@ -423,6 +524,13 @@ that app directory:
 | `~/.emulator_console_auth_token` | `~/.var/app/com.t3tools.t3code/data/t3code/android/emulator-console-token` | Android emulator console token, so T3 Code still recognizes emulators left running from an earlier session | launcher copies it into place |
 | `$HISTFILE` | `~/.var/app/com.t3tools.t3code/.local/state/bash/history` | terminal shell history | launcher sets `HISTFILE` |
 | `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_CACHE_HOME` | `~/.var/app/com.t3tools.t3code/{config,data,cache}` | Electron profile, OpenCode, npm globals and cache | Flatpak default |
+| `$XDG_DATA_HOME/t3code/android/{sdk,java,user,user/avd}` | `~/.var/app/com.t3tools.t3code/data/t3code/android/…` | Optional Android SDK, JDK, preferences, and AVDs | `t3code-android-setup` and launcher |
+| `$XDG_DATA_HOME/t3code/pixi`, `$XDG_CACHE_HOME/pixi` | `~/.var/app/com.t3tools.t3code/{data/t3code/pixi,cache/pixi}` | Optional Pixi binary, environments, and download cache | `t3code-tools-setup` and launcher (`PIXI_HOME`, `PIXI_CACHE_DIR`) |
+| `$XDG_DATA_HOME/claude/versions` | `~/.var/app/com.t3tools.t3code/data/claude/versions` | Native Claude Code installer versions | Anthropic's native installer |
+| `$XDG_CACHE_HOME/t3-preview-transfer` | `~/.var/app/com.t3tools.t3code/cache/t3-preview-transfer` | Temporary per-browser preview upload/download staging (removed on close) | `preview/adapter.mjs` |
+
+`TMPDIR` is set to the resolved `$XDG_RUNTIME_DIR/app/com.t3tools.t3code` (falling
+back to `/tmp`); it is ephemeral runtime storage, not persistent.
 
 The app-specific state is separate from the host's `~/.t3`, `~/.agents`, `~/.pi`,
 `~/.codex`, `~/.claude`, `~/.gemini`, `~/.ssh`, and `~/.gitconfig`. Host credential and tool
@@ -710,7 +818,10 @@ a policy to keep users on a particular T3 version. The updater accepts both
 the current `T3-Code-x86_64.AppImage` filename and the older versioned filename.
 
 The Flatpak build removes upstream Electron updater metadata from the extracted
-AppImage. Application updates arrive through the Flatpak remote, which replaces
+AppImage, verifies Electron's ASAR integrity fuse is off, rewrites the Wayland
+desktop name and `.desktop` URI handlers, and runs
+`scripts/patch-preview-browser.py` (see [Base and changes from upstream](#base-and-changes-from-upstream)).
+Application updates arrive through the Flatpak remote, which replaces
 the read-only application as a complete tested build. Keep `x-checker-data`
 pointed at `latest-linux.yml`; it is packaging metadata.
 
@@ -723,7 +834,7 @@ compatibility failure, while ordinary compatible releases publish automatically.
 
 The scheduled `Update Bundled Runtime Pins` workflow keeps the sandbox-local
 Node.js, Git, OpenSSH and optional Pixi bootstrap pins current independently from T3 Code
-AppImage releases. It stays within the currently pinned major versions by
+AppImage releases (it does not update `gh`, `glab`, `tea`, `make`, `ffmpeg`, or `x264`). It stays within the currently pinned major versions by
 default, validates the updater scripts and launchers, and opens a pull request
 instead of publishing directly to `main`. Use its manual `allow_major` input
 when you intentionally want to review a major runtime upgrade.
