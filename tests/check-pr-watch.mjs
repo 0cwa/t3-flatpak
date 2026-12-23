@@ -38,6 +38,9 @@ await runPromise(t.gen(function* () {
     // Like GitHub, the fingerprint changes when any check does, required or not.
     watchFingerprint: () => t.succeed({ status: [status, ...optionalChecks.map(check => check.status)].join(" "), remarks: hasComment ? "new-comment" : "unchanged" }),
     invalidate: () => t.succeed(undefined),
+    // T3 0.1.17 wraps each sweep and asks whether the host has a separate checks poll.
+    withSharedProjectReads: effect => effect,
+    pollsChecks: () => false,
     detail: () => detailFails ? t.fail(new Error("Check endpoint unavailable")) : t.succeed({
       state: "open", headSha: "abc123", baseBranch: "main", mergeability: "mergeable",
       viewer: "viewer", author: { login: "author" }, capabilities: { checksAlwaysReport: true },
