@@ -153,6 +153,35 @@ await runPromise(t.gen(function* () {
     assert.equal(wakes.length, before + 1, "A late job is reported once");
   }
 
+  const replay = function* (steps, overrides = {}) {
+    watch = { ...initialWatch(), ...overrides };
+    wakes.length = 0;
+    const counts = [];
+    for (const [required, ...optionals] of steps) {
+      status = required;
+      optionalChecks = optionals;
+      reactor = yield* make();
+      yield* reactor.sweep;
+      counts.push(wakes.length);
+    }
+    return counts;
+  };
+  assert.deepEqual(yield* replay([
+    ["success", optional("Lint", "pending")],
+    ["failure", optional("Lint", "pending")],
+    ["failure", optional("Lint", "success")],
+    ["failure", optional("Lint", "success")],
+  ]), [1, 2, 3, 3], "A finished failure is reported once");
+  assert.deepEqual(yield* replay([
+    ["success", optional("Lint", "pending"), optional("Removed", "pending")],
+    ["success", optional("Lint", "pending")],
+    ["success", optional("Lint", "success")],
+  ]), [1, 1, 2], "A check that disappears must not block completion");
+  assert.deepEqual(yield* replay([
+    ["pending", { ...optional("More checks", "pending"), placeholder: true }],
+    ["success"],
+  ], { awaitingBaseline: "all" }), [0, 1], "Checks passing during the first full read must wake");
+
 }));
 const queued = { type: "queue_after_active" };
 const defaultPullRequest = { host: "github.com", repository: "test/repo", number: 1 };

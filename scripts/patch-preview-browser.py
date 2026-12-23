@@ -347,6 +347,10 @@ def patch_android_device_operations(source):
 # T3 0.1.11 already keeps check delivery independent of comment API failures.
 # The installed runtime test retains those regression cases without a patch.
 
+PR_WATCH_SETTLED = (
+    '\t\tconst settled = failed.length === 0 && awaitingApproval.length === 0 && checks.every((check) => check.status !== "pending");\n'
+    '\t\towedChecks = owed;'
+)
 PR_WATCH_OWED_BEFORE_013 = (
     '\t\tconst owed = passedNow && passed ? checks.filter((check) => check.required !== true && owedChecks.includes(check.name)).map((check) => check.name) : [];\n'
 )
@@ -354,17 +358,14 @@ PR_WATCH_OWED_BEFORE_014 = (
     '\t\tconst owed = !gateFailed && told.length > 0 ? checks.filter((check) => check.required !== true && owedChecks.includes(check.name)).map((check) => check.name) : [];\n'
 )
 
-# Jobs behind `needs:` appear only after an earlier job finishes. Keep adding
-# pending optional checks to the owed list, or their completion never wakes.
+# Upstream waits for optional checks that were pending when the required ones
+# passed, but stays silent if any optional check failed, and never adds jobs that
+# appear later (behind `needs:`). Change only those two conditions: upstream's own
+# `settled`, pruning and clearing also drive its baseline and failure wakes.
 PR_WATCH_COMPLETION_REPLACEMENTS = (
     (
-        '\t\tconst settled = failed.length === 0 && awaitingApproval.length === 0 && checks.every((check) => check.status !== "pending");\n'
-        '\t\towedChecks = owed;',
-        '\t\tif (passedNow) owedChecks = [.../* @__PURE__ */ new Set([...owedChecks, ...checks.filter((check) => check.required !== true && check.status === "pending").map((check) => check.name)])];\n'
-        '\t\tconst settled = owedChecks.length > 0 && owedChecks.every((name) => {\n'
-        '\t\t\tconst matching = checks.filter((check) => check.name === name);\n'
-        '\t\t\treturn matching.length > 0 && matching.every((check) => check.status !== "pending" && check.status !== "action-required");\n'
-        '\t\t});',
+        PR_WATCH_SETTLED,
+        PR_WATCH_SETTLED,
     ),
     (
         '\t\t} else if (settled && owed.length > 0) {\n'
@@ -373,15 +374,18 @@ PR_WATCH_COMPLETION_REPLACEMENTS = (
         '\t\t\t\tcount: checks.length,\n'
         '\t\t\t\trequired: false\n'
         '\t\t\t});',
-        '\t\t} else if (passedNow && settled) {\n'
+        '\t\t} else if (passedNow && owed.length > 0 && !checks.some((check) => owed.includes(check.name) && (check.status === "pending" || check.status === "action-required"))) {\n'
         '\t\t\tchanges.push({\n'
         '\t\t\t\tkind: "remaining-checks-finished",\n'
-        '\t\t\t\tchecks: checks.filter((check) => owedChecks.includes(check.name) || isFailedCheck(check))\n'
+        '\t\t\t\tchecks: checks.filter((check) => owed.includes(check.name) || isFailedCheck(check))\n'
         '\t\t\t});',
     ),
     (
         (PR_WATCH_OWED_BEFORE_013, PR_WATCH_OWED_BEFORE_014),
-        '',
+        lambda match: match[0].replace(
+            'owedChecks.includes(check.name))',
+            '(owedChecks.includes(check.name) || passedNow && check.status === "pending"))',
+        ),
     ),
     (
         '\tcase "checks-passed": return [',
@@ -400,33 +404,28 @@ PR_WATCH_COMPLETION_REPLACEMENTS = (
 MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
     (
         re.compile(
-            rf'(?P<prefix>(?P<gateFailed>{IDENTIFIER})={IDENTIFIER}\.some\((?P<isFailed>{IDENTIFIER})\),'
-            rf'(?P<newGate>{IDENTIFIER})={IDENTIFIER}\.some\((?P<c0>{IDENTIFIER})=>!(?P<known>{IDENTIFIER})\.includes\((?P=c0)\)\),)'
+            rf'(?P<gateFailed>{IDENTIFIER})={IDENTIFIER}\.some\((?P<isFailed>{IDENTIFIER})\),'
+            rf'(?P<newGate>{IDENTIFIER})={IDENTIFIER}\.some\((?P<c0>{IDENTIFIER})=>!(?P<known>{IDENTIFIER})\.includes\((?P=c0)\)\),'
             rf'(?P<owed>{IDENTIFIER})=!(?P=gateFailed)&&(?P=known)\.length>0\?'
             rf'(?P<checks>{IDENTIFIER})\.filter\((?P<c1>{IDENTIFIER})=>(?P=c1)\.required!==!0&&'
             rf'(?P<owedChecks>{IDENTIFIER})\.includes\((?P=c1)\.name\)\)\.map\((?P<c2>{IDENTIFIER})=>(?P=c2)\.name\):\[\],'
             rf'(?P<settled>{IDENTIFIER})=(?P<failed>{IDENTIFIER})\.length===0&&(?P<awaiting>{IDENTIFIER})\.length===0&&'
             rf'(?P=checks)\.every\((?P<c3>{IDENTIFIER})=>(?P=c3)\.status!==(?P<q1>["\'`])pending(?P=q1)\);'
             rf'if\((?P=owedChecks)=(?P=owed),(?P<passedNow>{IDENTIFIER})&&\((?P=known)\.length===0\|\|(?P=newGate)\)\)'
-            r'(?P<passedBranch>[^;]+);'
-            rf'else if\((?P=settled)&&(?P=owed)\.length>0\)(?P<changes>{IDENTIFIER})\.push\(\{{'
-            r'kind:(?P<q2>["\'`])checks-passed(?P=q2),count:(?P=checks)\.length,required:!1\}\),(?P=owedChecks)=\[\];'
+            r'[^;]+;'
+            rf'(?P<finished>else if\((?P=settled)&&(?P=owed)\.length>0\)(?P<changes>{IDENTIFIER})\.push\(\{{'
+            r'kind:(?P<q2>["\'`])checks-passed(?P=q2),count:(?P=checks)\.length,required:!1\}\),)(?P=owedChecks)=\[\];'
         ),
-        lambda match: (
-            f'{match["prefix"]}'
-            f'{match["settled"]}=({match["passedNow"]}&&({match["owedChecks"]}=[...new Set([...{match["owedChecks"]},'
-            f'...{match["checks"]}.filter(__check=>__check.required!==!0&&__check.status==="pending").map(__check=>__check.name)])]),'
-            f'{match["owedChecks"]}.length>0)&&{match["owedChecks"]}.every(__name=>{{'
-            f'let __matching={match["checks"]}.filter(__check=>__check.name===__name);'
-            f'return __matching.length>0&&__matching.every(__check=>'
-            f'__check.status!=="pending"&&__check.status!=="action-required")}});'
-            f'if({match["passedNow"]}&&({match["known"]}.length===0||{match["newGate"]}))'
-            f'{match["passedBranch"]};'
-            f'else if({match["passedNow"]}&&{match["settled"]})'
+        lambda match: match[0].replace(
+            f'{match["owedChecks"]}.includes({match["c1"]}.name))',
+            f'({match["owedChecks"]}.includes({match["c1"]}.name)||{match["passedNow"]}&&{match["c1"]}.status==="pending"))',
+        ).replace(
+            match["finished"],
+            f'else if({match["passedNow"]}&&{match["owed"]}.length>0&&!{match["checks"]}.some(__check=>'
+            f'{match["owed"]}.includes(__check.name)&&(__check.status==="pending"||__check.status==="action-required")))'
             f'{match["changes"]}.push({{kind:"remaining-checks-finished",'
             f'checks:{match["checks"]}.filter(__check=>'
-            f'{match["owedChecks"]}.includes(__check.name)||{match["isFailed"]}(__check))}}),'
-            f'{match["owedChecks"]}=[];'
+            f'{match["owed"]}.includes(__check.name)||{match["isFailed"]}(__check))}}),'
         ),
     ),
     (
