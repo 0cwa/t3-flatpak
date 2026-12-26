@@ -594,6 +594,10 @@ class AppImageUpdateWorkflowTests(unittest.TestCase):
         ])
         desktop_main_source = (
             'app.setDesktopName("com.t3tools.T3Code.desktop");\n'
+            'function nudgePaint(webContents) {\n'
+            '\t\tconst inFlight = nativeCaptures.get(webContents) ?? 0;\n'
+            '\t\tif (inFlight < PAINT_NUDGE_IN_FLIGHT) { webContents.capturePage(); }\n'
+            '}\n'
             'const make$47 = gen(function* () {\n'
             '\tconst platform = yield* Platform;\n'
             '\treturn ElectronSafeStorage.of({\n'

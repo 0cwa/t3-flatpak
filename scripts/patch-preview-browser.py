@@ -1057,6 +1057,27 @@ def read_archive_entry(filename, entry_name):
     return None
 
 
+def patch_desktop_paint(source):
+    """Wake a stalled Wayland compositor without showing the host window."""
+    before = (
+        "const inFlight = nativeCaptures.get(webContents) ?? 0;\n"
+        "\t\tif (inFlight < PAINT_NUDGE_IN_FLIGHT) {"
+    )
+    # A minimized host can stop compositing even after T3 disables throttling.
+    # Keep the host request independent of the two potentially stuck guest
+    # captures. All tabs in a window share one pending request, with no pixels
+    # forwarded to the viewer. T3's existing nudge loop owns retry and teardown.
+    wake_host = """const host = webContents.hostWebContents;
+\t\tif (host && !host.isDestroyed() && !nativeCaptures.has(host)) {
+\t\t\tnativeCaptures.set(host, 1);
+\t\t\tconst release = () => nativeCaptures.delete(host);
+\t\t\thost.capturePage({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true }).then(release, release);
+\t\t}
+\t\t"""
+    return apply_contracts(source, [(before, wake_host + before)],
+                           "Desktop preview paint patch expected exactly one nudge site")
+
+
 def patch_desktop_safe_storage(source):
     """Wrap ElectronSafeStorage with the Flatpak Secret Portal fallback."""
     matches = syntax_matches(source, DESKTOP_SAFE_STORAGE_PATTERN)
@@ -1113,6 +1134,11 @@ def _run_patch_subsystems(sources, server, runtime, desktop_main=None):
             desktop_main_patched = patch_desktop_safe_storage(desktop_main)
         except (ValueError, KeyError, IndexError) as error:
             errors.append(f"Secret storage: {error}")
+        if desktop_main_patched is not None:
+            try:
+                desktop_main_patched = patch_desktop_paint(desktop_main_patched)
+            except ValueError as error:
+                errors.append(f"Preview: {error}")
 
     if errors:
         raise ValueError("\n".join(errors))

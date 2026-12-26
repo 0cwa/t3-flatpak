@@ -67,6 +67,19 @@ const make$47 = gen(function* () {
 '''
 
 
+PAINT_FIXTURE = """function nudgePaint(webContents, nativeCaptures, PAINT_NUDGE_IN_FLIGHT) {
+        const inFlight = nativeCaptures.get(webContents) ?? 0;
+        if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
+            nativeCaptures.set(webContents, inFlight + 1);
+            const settled = () => {
+                nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
+            };
+            webContents.capturePage().then(settled, settled);
+        }
+}""".replace("    ", "\t")
+DESKTOP_MAIN_FIXTURE += PAINT_FIXTURE
+
+
 def integration_modules(suffix="new", symbol="901"):
     """Small contract fixtures with regenerated filenames and symbol numbers."""
     server = PATCH.MODULE_ROOT + f"server-{suffix}.mjs"
@@ -306,6 +319,7 @@ class PreviewPatchTests(unittest.TestCase):
                 self.assertIn(PATCH.PR_WATCH_COMPLETION_REPLACEMENTS[0][1], updated[runtime])
                 self.assertIn(PATCH.PR_WATCH_GOAL_AFTER, updated[runtime])
                 self.assertIn(PATCH.SAFE_STORAGE_HELPER, PATCH.read_archive_entry(archive, PATCH.DESKTOP_MAIN))
+                self.assertIn("stayHidden: true", PATCH.read_archive_entry(archive, PATCH.DESKTOP_MAIN))
                 for filename in modules.keys() - {server, runtime, PATCH.DESKTOP_MAIN}:
                     self.assertEqual(updated[filename], modules[filename])
 
@@ -818,6 +832,44 @@ export function documentation() { return "from ./description.mjs"; }
         patched = PATCH.patch_pr_watch_completion(renamed)
         self.assertIn("isFailedCheck$1(__check)", patched)
         self.assertNotIn("isFailedCheck(__check)", patched)
+
+    def test_stalled_guest_also_requests_a_bounded_hidden_host_frame(self):
+        patched = PATCH.patch_desktop_paint(PAINT_FIXTURE)
+        subprocess.run(["node", "-e", patched + """
+            const assert = require("node:assert/strict");
+            const calls = [];
+            const host = {
+                isDestroyed: () => false,
+                capturePage(rect, options) {
+                    calls.push([rect, options]);
+                    return Promise.reject(new Error("window closed"));
+                }
+            };
+            let guests = 0;
+            const guest = {hostWebContents: host, capturePage() {
+                guests++;
+                return new Promise(() => {});
+            }};
+            const pending = new WeakMap();
+            for (let i = 0; i < 4; i++) nudgePaint(guest, pending, 2);
+            assert.equal(guests, 2);
+            assert.deepEqual(calls, [[{x:0, y:0, width:1, height:1}, {stayHidden:true}]]);
+            setImmediate(() => {
+                nudgePaint(guest, pending, 2);
+                assert.equal(calls.length, 2);
+                host.isDestroyed = () => true;
+                nudgePaint({...guest}, pending, 2);
+                nudgePaint({...guest, hostWebContents:null}, pending, 2);
+                assert.equal(guests, 4);
+                assert.equal(calls.length, 2);
+            });
+        """], check=True)
+
+    def test_desktop_paint_requires_one_live_site(self):
+        for bad in (json.dumps(PAINT_FIXTURE), PAINT_FIXTURE * 2,
+                    PAINT_FIXTURE.replace("PAINT_NUDGE_IN_FLIGHT", "changed")):
+            with self.assertRaisesRegex(ValueError, "paint"):
+                PATCH.patch_desktop_paint(bad)
 
     def test_desktop_safe_storage_patch_wraps_unique_service_and_fails_closed(self):
         patched = PATCH.patch_desktop_safe_storage(DESKTOP_MAIN_FIXTURE)
