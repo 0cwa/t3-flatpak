@@ -51,7 +51,13 @@ access to the Flatpak bus name, and known literal launcher bridge patterns.
 App-private persistence such as `--persist=.ssh` does not grant host key access.
 The check does not interpret arbitrary shell code or prove runtime isolation.
 
-Server-side interactive tabs and HTML captures use a reduced child Flatpak
+T3 can host an environment tab in its own Electron window, including when a
+second computer views the tab through the relay. These tabs use the desktop
+app's filesystem for Playwright transfers. The adapter recognizes the local
+Electron connection explicitly. An unknown browser without a staging directory
+still fails closed.
+
+Headless interactive tabs and HTML captures use a reduced child Flatpak
 sandbox. It exposes the browser installation read-only, one profile read-write,
 and (for interactive tabs) a per-browser transfer directory. Uploads copy only
 explicitly supplied paths into staging; download copies reject symlinks and
