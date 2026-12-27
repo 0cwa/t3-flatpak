@@ -190,7 +190,126 @@ def minified_integration_modules(suffix="abc123", symbol="E7"):
     return modules, server, runtime
 
 
+V015_PR_WATCH = (
+    'function evaluatePullRequestWatch(){'
+    'let t=E.map(e=>e.name),n=u&&d.length===0?t:d,r=E.some(isFailedCheck),'
+    'a=t.some(e=>!n.includes(e)),'
+    'o=!r&&n.length>0?y.filter(e=>e.required!==!0&&f.includes(e.name)).map(e=>e.name):[],'
+    'h=b.length===0&&m.length===0&&y.every(e=>e.status!==`pending`);'
+    'if(f=o,ee&&(n.length===0||a))(!s||e.checksPending===!0&&h)&&i.push({kind:`checks-passed`,count:E.length,required:T.length>0}),f=[];'
+    'else if(h&&o.length>0)i.push({kind:`checks-passed`,count:y.length,required:!1}),f=[];'
+    'else if(r){}return i}'
+    'function format(e,t){switch(e.kind){'
+    'case`checks-passed`:return[`- All ${e.count} ${e.required?`required `:``}${e.count===1?`check`:`checks`} passed${t.commit}.`];'
+    '}}'
+    'const Px={"checks-passed":`checks passed`,};'
+)
+# v0.1.18 keeps owed checks while a hold is known and makes the passed branch a block.
+V018_PR_WATCH = V015_PR_WATCH.replace(
+    'if(f=o,ee&&(n.length===0||a))(!s||e.checksPending===!0&&h)&&i.push('
+    '{kind:`checks-passed`,count:E.length,required:T.length>0}),f=[];',
+    'if(f=!r&&n.length>0&&m.length>0?f:o,ee&&(n.length===0||a)){let t=e.checksPending===!0;'
+    '(s?e.checksPending===!0&&h:T.length>0||t)&&i.push('
+    '{kind:`checks-passed`,count:E.length,required:T.length>0}),f=[]}',
+)
+
+
+def minified_v018_integration_modules(suffix="def456"):
+    """v0.1.18 shapes: split PR watch chunk, layerApplication, Copilot CLI and regex quirks."""
+    modules, server, runtime = minified_integration_modules(suffix)
+    pr_watch = PATCH.MODULE_ROOT + f"pullRequestWatch-{suffix}.mjs"
+    copilot = PATCH.MODULE_ROOT + f"dist-{suffix}.mjs"
+    search = PATCH.MODULE_ROOT + f"messageSearchIndex-{suffix}.mjs"
+    assert V015_PR_WATCH in modules[runtime] and V018_PR_WATCH != V015_PR_WATCH
+    server_source = modules[server].replace(
+        f'import{{evaluatePullRequestWatch}}from"./runtime-{suffix}.mjs";',
+        f'import"./runtime-{suffix}.mjs";import{{evaluatePullRequestWatch}}from"./pullRequestWatch-{suffix}.mjs";'
+        f'import"./dist-{suffix}.mjs";import"./messageSearchIndex-{suffix}.mjs";',
+    ).replace(
+        'let n=IS.randomUUID(),r=dS.join(downloadDir(e),n);',
+        'let n=IS.randomUUID(),r=dS.extname(t.suggestedFilename()).toLowerCase(),'
+        'a=dS.join(downloadDir(e),/^\\.[a-z0-9]{1,10}$/.test(r)?`${n}${r}`:n);',
+    ).replace('await t.saveAs(r)}', 'await t.saveAs(a)}').replace(
+        'export{sTe as runServer};', 'export{l2e as layerApplication};'
+    )
+    runtime_source = modules[runtime].replace(V015_PR_WATCH, '') + (
+        'function reportsBackgroundWork(t){let u=t.notification?.source.kind;return u===`monitor`}'
+    )
+    modules.update({
+        server: server_source,
+        runtime: runtime_source,
+        pr_watch: V018_PR_WATCH,
+        copilot: (
+            'class CopilotClient{async startCLIServer(){'
+            'let n=[...this.connectionExtraArgs,`--headless`,`--no-auto-update`];return n}}'
+        ),
+        # A regex right after a block or a statement header, holding backticks
+        # and parentheses, must not open a template literal.
+        search: (
+            'function scan(t,i,a,e){for(let e of t){i.set(e,{end:1})}/ {4}|\\t|```|~~~/.test(t)&&a(t);'
+            'for(let e of Object.keys(t))/^(?:`|\\()/.test(e)&&a(e);'
+            'if(e)/[)`]/.test(e)&&a(e);'
+            'let o={a:1}/2;return`${o}`}'
+            'import(`./after-regex-{suffix}.mjs`);'
+        ).replace("{suffix}", suffix),
+        PATCH.MODULE_ROOT + f"after-regex-{suffix}.mjs": "export{};",
+    })
+    return modules, server, runtime, pr_watch
+
+
 class PreviewPatchTests(unittest.TestCase):
+    def test_minified_v018_archive_patches_split_pr_watch_and_new_shapes(self):
+        modules, server, runtime, pr_watch = minified_v018_integration_modules()
+        resolved = PATCH.resolve_modules(dict(modules))
+        self.assertEqual(
+            (resolved["server"], resolved["runtime"], resolved["pr_watch"]), (server, runtime, pr_watch)
+        )
+        self.assertIn(PATCH.MODULE_ROOT + "after-regex-def456.mjs", resolved["active_paths"])
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            PATCH.patch_archive(archive)
+            updated = PATCH.read_archive_modules(archive)
+            self.assertEqual(updated[server].count("__t3PreviewSaveDownload("), 2)
+            self.assertIn("__t3PreviewSaveDownload(t,a)", updated[server])
+            self.assertNotIn(".saveAs(", updated[server])
+            self.assertIn("remaining-checks-finished", updated[pr_watch])
+            self.assertIn("(f.includes(e.name)||ee&&e.status===\"pending\")", updated[pr_watch])
+            # The v0.1.18 wake also waits while a known approval hold is open.
+            self.assertIn("else if(ee&&o.length>0&&m.length===0&&!y.some(", updated[pr_watch])
+            self.assertIn("pullRequest!==void 0", updated[runtime])
+            self.assertIn(PATCH.ANDROID_MISSING_SDK_AFTER, updated[runtime])
+            self.assertNotIn("remaining-checks-finished", updated[runtime])
+            installed = PATCH.resolve_archive(archive)
+            self.assertEqual((installed["runtime"], installed["pr_watch"]), (runtime, pr_watch))
+
+    def test_v015_pr_watch_wake_is_unchanged_by_v018_hold_guard(self):
+        patched = PATCH.patch_pr_watch_completion(V015_PR_WATCH)
+        self.assertIn("else if(ee&&o.length>0&&!y.some(", patched)
+
+    def test_v018_copilot_cli_is_the_only_exempt_headless_flag(self):
+        modules, server, _, _ = minified_v018_integration_modules()
+        copilot = PATCH.MODULE_ROOT + "dist-def456.mjs"
+        for changed in (
+            modules[copilot].replace("`--no-auto-update`", "`--remote-debugging-pipe`"),
+            modules[copilot] + 'const chrome=[`--headless`];',
+        ):
+            with self.subTest(changed=changed[-60:]):
+                with self.assertRaisesRegex(ValueError, "native headless launch boundary"):
+                    PATCH.resolve_modules({**modules, copilot: changed})
+
+    def test_regex_after_block_or_statement_header_is_not_division(self):
+        for source, expected in (
+            ('if(x){}/`/.test(y);import("./a.mjs");', {"./a.mjs"}),
+            ('for(const k of o)/`/.test(k);import("./b.mjs");', {"./b.mjs"}),
+            ('while(f(x))/[(`]/.test(x);import("./c.mjs");', {"./c.mjs"}),
+            ('const o={a:1}/2,t=`${o}`;import("./d.mjs");', {"./d.mjs"}),
+            ('const v=f(x)/2/`${import("./e.mjs")}`;', {"./e.mjs"}),
+            ('const c=`${(()=>{return 1})()}`;import("./f.mjs");', {"./f.mjs"}),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(PATCH.module_imports(source), expected)
+
     def test_android_hub_patch_rejects_moved_or_duplicated_sites(self):
         hub_pin = f'var deviceToolVersions = {{"expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};'
         sites = (

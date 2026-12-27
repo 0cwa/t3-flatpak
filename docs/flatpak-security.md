@@ -73,7 +73,11 @@ The packaging patch follows the active server import graph and requires each
 integration call site to match its supported contract exactly once. Generated
 chunk filenames and identifier suffixes may change without a manual version
 update. Missing, ambiguous, or incompatible sites stop the build before the
-archive is modified. The upstream AppImage remains checksum-verified, and all
+archive is modified. Any other Playwright loader or `--headless` flag in the
+live server graph also stops the build. The one reviewed exception is
+`@microsoft/copilot-sdk` (from v0.1.18), which starts the GitHub Copilot CLI
+with exactly `--headless --no-auto-update`; that is a CLI server mode, not a
+browser. The upstream AppImage remains checksum-verified, and all
 release and Pages publication paths run the source and installed behavior
 checks before publishing. The updater also validates a candidate before
 advancing `main` or creating its release tag.

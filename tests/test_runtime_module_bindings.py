@@ -176,6 +176,19 @@ class RuntimeModuleBindingTests(unittest.TestCase):
             "server": server,
         }
 
+    def test_v018_measure_html_render_binds_as_measure_html_heights(self):
+        resolved = self.minified_fixture(18)
+        server = resolved["server"]
+        source = resolved["sources"][server]
+        self.assertEqual(source.count("`headlessChrome.measureHtmlHeights`"), 1)
+        resolved["sources"][server] = source.replace(
+            "`headlessChrome.measureHtmlHeights`", "`headlessChrome.measureHtmlRender`"
+        )
+        found = binding.resolve_symbols(resolved["sources"], resolved["active_paths"])
+        self.assertEqual(found["measureHtmlHeights"], {
+            "path": server, "symbol": "d8e18", "export": binding.PREFIX + "measureHtmlHeights",
+        })
+
     def test_minified_chunks_without_section_comments_generate_portable_imports(self):
         resolved = self.minified_fixture(15)
         found = binding.resolve_symbols(resolved["sources"], resolved["active_paths"])

@@ -140,11 +140,13 @@ _MINIFIED_SINGLE_PATTERNS = {
         ),
         "headlessChrome.ts declaration for captureHtmlScreenshot",
     ),
+    # v0.1.18 renamed it measureHtmlRender: heights go to an onHeight callback.
     "measureHtmlHeights": (
         re.compile(
-            rf"(?P<sym>{IDENTIFIER})={IDENTIFIER}\((?P<q>[\"'`])headlessChrome\.measureHtmlHeights(?P=q)\)"
+            rf"(?P<sym>{IDENTIFIER})={IDENTIFIER}\((?P<q>[\"'`])"
+            r"headlessChrome\.(?:measureHtmlHeights|measureHtmlRender)(?P=q)\)"
         ),
-        "headlessChrome.ts declaration for measureHtmlHeights",
+        "headlessChrome.ts declaration for measureHtmlHeights or measureHtmlRender",
     ),
     "setInputFiles": (
         re.compile(r"\b(setInputFiles)=async\("),

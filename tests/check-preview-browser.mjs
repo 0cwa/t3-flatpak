@@ -157,7 +157,13 @@ try {
   assert(capture.consoleMessages.some((entry) => entry.text === "rtc=undefined"));
   assert(!capture.consoleMessages.some((entry) => entry.text.includes("DISPOSABLE_SECRET_EXECUTED")));
   assert.equal(blockedRequests, 0);
-  const measured = await runPromise(provide(measureHtmlHeights({ ...input, widths: [400, 700] }), previewTestNodeServices));
+  // Up to v0.1.17 measureHtmlHeights returns the heights; from v0.1.18
+  // measureHtmlRender reports them through onHeight and returns the text.
+  const heights = [];
+  const returned = await runPromise(provide(measureHtmlHeights({
+    ...input, widths: [400, 700], onHeight: (width, height) => heights.push([width, height]),
+  }), previewTestNodeServices));
+  const measured = Array.isArray(returned) ? returned : heights;
   assert.equal(measured.length, 2);
   results.html = { rendering: true, width: Buffer.from(capture.png, "base64").readUInt32BE(16), contentHeight: capture.contentHeight, loopbackRequests: blockedRequests, fileScriptDenied: true, webRtcDisabled: true, measurement: true };
   await assert.rejects(runPromise(provide(captureHtmlScreenshot({ ...input, noSandbox: false }), previewTestNodeServices)), (error) => /No usable sandbox|Running as root without --no-sandbox/.test(error.output ?? ""));
