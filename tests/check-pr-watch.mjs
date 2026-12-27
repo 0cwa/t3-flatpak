@@ -56,6 +56,8 @@ await runPromise(t.gen(function* () {
     t.provideService(t.OrchestratorV2, engine), t.provideService(t.ProjectionStoreV2, projections),
     t.provideService(t.PullRequestService, pullRequests),
     t.provideService(t.SecureRandom, { uuidV4: () => t.succeed(`test-${++uuid}`) }),
+    // From v0.1.18 the reactor reads merge and close commands agents ran.
+    ...(t.AgentPullRequestEnds ? [t.provideService(t.AgentPullRequestEnds, { byThread: new Map() })] : []),
   );
   let reactor = yield* make();
   yield* reactor.sweep;

@@ -130,6 +130,13 @@ _MINIFIED_SINGLE_PATTERNS = {
         ),
         "PullRequestService.ts declaration for PullRequestService",
     ),
+    "AgentPullRequestEnds": (
+        re.compile(
+            rf"var (AgentPullRequestEnds)=class extends\s*{IDENTIFIER}\(\)"
+            rf"\((?P<q>[\"'`])t3/orchestration-v2/AgentPullRequestEnds(?P=q)\)"
+        ),
+        "AgentPullRequestEnds.ts declaration for AgentPullRequestEnds",
+    ),
     "ServerBrowserContexts": (
         re.compile(r"var (ServerBrowserContexts)=class\{"),
         "ServerBrowserContexts.ts declaration for ServerBrowserContexts",
@@ -183,6 +190,24 @@ _MINIFIED_SINGLE_PATTERNS = {
         "AntigravityAcpSupport.ts declaration for makeAntigravityAcpRuntime",
     ),
 }
+
+
+# Services only some supported releases have. v0.1.18's PR watch reactor needs
+# AgentPullRequestEnds; older reactors do not know it.
+OPTIONAL_SYMBOLS = {
+    "AgentPullRequestEnds": ("src/orchestration-v2/AgentPullRequestEnds.ts", "AgentPullRequestEnds"),
+}
+
+
+def resolve_optional_symbols(modules, active_paths):
+    bindings = {}
+    for name, contract in OPTIONAL_SYMBOLS.items():
+        try:
+            bindings.update(resolve_symbols(modules, active_paths, {name: contract}))
+        except ValueError as error:
+            if not str(error).endswith("found 0"):
+                raise
+    return bindings
 
 
 def _find_all_syntax_matches(modules, active_paths, specs, patch):
@@ -364,6 +389,7 @@ def build_instrumentation(resolved, archive_base):
     if any(PREFIX in modules[path] for path in active):
         raise ValueError("Runtime test archive is already instrumented")
     bindings = resolve_symbols(modules, active)
+    bindings.update(resolve_optional_symbols(modules, active))
     suffixes = {}
     for binding in bindings.values():
         suffixes.setdefault(binding["path"], []).append(
@@ -455,6 +481,7 @@ def build_instrumentation(resolved, archive_base):
             "OrchestratorV2", "ProjectionStoreV2", "PullRequestService", "SecureRandom",
             "provideService", "gen", "succeed", "fail", "sync",
         )},
+        **{name: name for name in OPTIONAL_SYMBOLS if name in bindings},
     }
     pr = binding_module(bindings, [*pr_fields.values(), "runPromise", "some", "none"], archive_base)
     pr += "export {runPromise};\nexport const t = {" + ", ".join(
