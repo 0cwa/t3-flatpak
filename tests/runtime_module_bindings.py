@@ -460,10 +460,31 @@ def build_instrumentation(resolved, archive_base):
         mode_var = extract_one(
             rf'\((?P<mode>{IDENTIFIER})=\{{type:(?P<q>["\'`])steer_active(?P=q),targetRunId:'
         )["mode"]
+        # v0.1.18 also routes launch completions, from a flag computed before
+        # the block (``k=isLaunchCompletion(command)``); recompute it the same way.
+        launch_setup = ""
+        launch_uses = list(re.finditer(
+            rf'{re.escape(start_match["noticeKind"])}===(?P<q>["\'`])delegated_task(?P=q)\|\|'
+            rf'(?P<launch>{IDENTIFIER})\|\|{re.escape(start_match["goalNotice"])}\b',
+            policy,
+        ))
+        if len(launch_uses) > 1:
+            raise ValueError("Runtime test needs exactly one notification routing block")
+        if launch_uses:
+            launch_var = launch_uses[0]["launch"]
+            definitions = list(re.finditer(
+                rf'(?<![A-Za-z0-9_$.]){re.escape(launch_var)}=(?P<fn>isLaunchCompletion)'
+                rf'\({re.escape(command_var)}\)',
+                source[:start_match.start()],
+            ))
+            if not definitions:
+                raise ValueError("Runtime test needs the launch completion flag of the routing block")
+            launch_setup = f"const {launch_var} = {definitions[-1]['fn']}({command_var});\n"
         suffixes.setdefault(runtime, []).append(
             f"export const {policy_export} = (input) => {generator}(function* () {{\n"
             f"const {{command: {command_var}, projection: {projection_var}, providerSessions: {sessions_var}, "
             f"stopReachedRun: {stop_var}, freshContext: {fresh_var}, delegatedCompletion: {delegated_var}}} = input;\n"
+            + launch_setup +
             f"let {mode_var} = input.dispatchMode;\n"
             + policy + f"\nreturn {mode_var};\n}});\n"
         )
