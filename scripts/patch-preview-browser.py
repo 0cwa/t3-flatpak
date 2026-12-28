@@ -172,10 +172,13 @@ MINIFIED_SERVER_CONTRACTS = (
     (
         re.compile(
             rf'(?P<prefix>\bsaveDownload=async\((?P<tab>{IDENTIFIER}),(?P<dl>{IDENTIFIER})\)=>\{{'
-            # v0.1.18 keeps a sanitised extension: an extra ``ext=...extname(...)``
-            # binding and ``join(downloadDir(tab), /re/.test(ext) ? `${id}${ext}` : id)``.
-            rf'\s*let (?P<id>{IDENTIFIER})=[^,]+,(?:{IDENTIFIER}=[^,]+\.extname\([^,]+,)?'
-            rf'(?P<dest>{IDENTIFIER})=[^.]+\.join\(downloadDir\((?P=tab)\),(?:[^;]*?:)?(?P=id)\)'
+            # The adapter trusts this destination, so the file name must be the
+            # random id. v0.1.18 may append the suggested extension, accepted
+            # only behind the reviewed check that keeps out path separators.
+            rf'\s*let (?P<id>{IDENTIFIER})={IDENTIFIER}\.randomUUID\(\),'
+            rf'(?:(?P<ext>{IDENTIFIER})={IDENTIFIER}\.extname\((?P=dl)\.suggestedFilename\(\)\)\.toLowerCase\(\),)?'
+            rf'(?P<dest>{IDENTIFIER})={IDENTIFIER}\.join\(downloadDir\((?P=tab)\),'
+            r'(?(ext)/\^\\\.\[a-z0-9\]\{1,10\}\$/\.test\((?P=ext)\)\?`\$\{(?P=id)\}\$\{(?P=ext)\}`:)(?P=id)\)'
             r'[\s\S]{0,400}?await )(?P=dl)\.saveAs\((?P=dest)\)'
         ),
         lambda match: (

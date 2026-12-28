@@ -283,6 +283,26 @@ class PreviewPatchTests(unittest.TestCase):
             installed = PATCH.resolve_archive(archive)
             self.assertEqual((installed["runtime"], installed["pr_watch"]), (runtime, pr_watch))
 
+    def test_v018_download_destination_must_keep_the_reviewed_extension_check(self):
+        modules, server, _, _ = minified_v018_integration_modules()
+        source = modules[server]
+        self.assertIn("__t3PreviewSaveDownload(t,a)", PATCH.patch_server(source))
+        check = "/^\\.[a-z0-9]{1,10}$/.test(r)?`${n}${r}`:n"
+        for before, after in (
+            (check, "`${n}${r}`"),
+            (check, "r?`${n}${r}`:n"),
+            (check, check.replace("[a-z0-9]{1,10}", ".*")),
+            (check, check.replace("$/", "/")),
+            (check, check.replace(".test(r)", ".test(n)")),
+            (check, check.replace("`${n}${r}`", "t.suggestedFilename()")),
+            (check, check.replace("`${n}${r}`", "`${n}/../${r}`")),
+            ("let n=IS.randomUUID()", "let n=t.suggestedFilename()"),
+        ):
+            with self.subTest(after=after):
+                self.assertEqual(source.count(before), 1)
+                with self.assertRaisesRegex(ValueError, "exactly one launch/transfer site"):
+                    PATCH.patch_server(source.replace(before, after))
+
     def test_v015_pr_watch_wake_is_unchanged_by_v018_hold_guard(self):
         patched = PATCH.patch_pr_watch_completion(V015_PR_WATCH)
         self.assertIn("else if(ee&&o.length>0&&!y.some(", patched)
