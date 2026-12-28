@@ -165,6 +165,10 @@ try {
   }), previewTestNodeServices));
   const measured = Array.isArray(returned) ? returned : heights;
   assert.equal(measured.length, 2);
+  if (measured === heights) {
+    assert.deepEqual(heights.map(([width]) => width).sort((a, b) => a - b), [400, 700]);
+    for (const [, height] of heights) assert(Number.isFinite(height) && height > 0, `Invalid measured height: ${height}`);
+  }
   results.html = { rendering: true, width: Buffer.from(capture.png, "base64").readUInt32BE(16), contentHeight: capture.contentHeight, loopbackRequests: blockedRequests, fileScriptDenied: true, webRtcDisabled: true, measurement: true };
   await assert.rejects(runPromise(provide(captureHtmlScreenshot({ ...input, noSandbox: false }), previewTestNodeServices)), (error) => /No usable sandbox|Running as root without --no-sandbox/.test(error.output ?? ""));
   results.failClosed = true;

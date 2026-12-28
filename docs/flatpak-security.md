@@ -77,7 +77,8 @@ archive is modified. Any other Playwright loader or `--headless` flag in the
 live server graph also stops the build. The one reviewed exception is
 `@microsoft/copilot-sdk` (from v0.1.18), which starts the GitHub Copilot CLI
 with exactly `--headless --no-auto-update`; that is a CLI server mode, not a
-browser. The upstream AppImage remains checksum-verified, and all
+browser. The exception covers one such launch, in the module that defines the
+SDK's `startCLIServer`. The upstream AppImage remains checksum-verified, and all
 release and Pages publication paths run the source and installed behavior
 checks before publishing. The updater also validates a candidate before
 advancing `main` or creating its release tag.

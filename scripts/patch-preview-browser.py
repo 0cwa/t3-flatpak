@@ -83,8 +83,10 @@ ACTIVE_PREVIEW_SPAWN_PATTERN = re.compile(
     rf'`--t3-browser-executable=\$\{{{IDENTIFIER}\.executable\}}`,\s*(["\'`])--headless=new\3,)'
 )
 # Reviewed for v0.1.18: @microsoft/copilot-sdk starts the GitHub Copilot CLI
-# in its headless server mode. That is no browser launch, so only this exact
-# argument list is exempt from the native headless boundary check.
+# in its headless server mode. That is no browser launch, so only one use of
+# this exact argument list, in the module that defines the SDK's CLI launcher,
+# is exempt from the native headless boundary check.
+COPILOT_CLI_LAUNCHER_PATTERN = re.compile(r'async startCLIServer\(\)\s*\{')
 COPILOT_CLI_HEADLESS_PATTERN = re.compile(
     r'\[\.\.\.this\.connectionExtraArgs,\s*'
     r'(?P<flag>(?P<q>["\'`])--headless(?P=q)),\s*(?P=q)--no-auto-update(?P=q)\]'
@@ -635,6 +637,17 @@ _EXPRESSION_BRACE_PREFIX = (
 # A ``/`` straight after the ``)`` closing these statement headers starts a
 # regex as the statement body, e.g. ``for(let e of t)/^x/.test(e)&&...``.
 _CONTROL_KEYWORDS = frozenset(("if", "for", "while", "with"))
+# After these tokens ``function`` or ``class`` starts an expression, so a ``/``
+# after its body divides, e.g. ``const n=function(){}/2``. Elsewhere it starts
+# a declaration, whose body ends like any other block.
+_FUNCTION_EXPRESSION_PREFIX = (
+    _REGEX_PREFIX - {None, "{", ";", "else", "do", "default", "}block", ")control"}
+) | {"new", "extends"}
+_JS_GAP = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)"
+# The lookaheads leave out property names and import/export specifiers.
+_FUNCTION_OR_CLASS = re.compile(
+    rf"(?:async{_JS_GAP}+function|function|class)(?![\w$])(?!{_JS_GAP}*(?:[:,}}=]|as(?![\w$])))"
+)
 
 
 def _quoted_end(source, start, quote):
@@ -678,6 +691,7 @@ def _next_js_token(source, index, previous, nesting):
     resumes a template or ends a block or object literal, and ``)`` ends a
     statement header or an expression. A ``/`` after a block or statement
     header starts a regex; after an object literal or expression it divides.
+    A function or class expression adds ``value_body`` until its body opens.
     """
     while index < len(source):
         char = source[index]
@@ -709,7 +723,10 @@ def _next_js_token(source, index, previous, nesting):
             return _scan_template_segment(source, index, nesting, from_backtick=False)
         return ("block_end" if opened == "block" else "code"), "}", index, index + 1
     if char == "{":
-        nesting.append("expression" if previous in _EXPRESSION_BRACE_PREFIX else "block")
+        if nesting and nesting[-1] == "value_body":
+            nesting[-1] = "expression"
+        else:
+            nesting.append("expression" if previous in _EXPRESSION_BRACE_PREFIX else "block")
         return "code", "{", index, index + 1
     if char == ")" and nesting and nesting[-1] in ("(", "(control"):
         opened = nesting.pop()
@@ -741,6 +758,8 @@ def _next_js_token(source, index, previous, nesting):
         raise ValueError("Unterminated JavaScript regular expression")
     word = _WORD.match(source, index)
     if word:
+        if previous in _FUNCTION_EXPRESSION_PREFIX and _FUNCTION_OR_CLASS.match(source, index):
+            nesting.append("value_body")
         return "code", word.group(), index, word.end()
     for operator in ("...", "++", "--", "?."):
         if source.startswith(operator, index):
@@ -954,15 +973,19 @@ def _check_browser_boundaries(modules, paths, server):
         raise ValueError("Expected exactly one reviewed Playwright dependency boundary in the live server")
 
     headless_pattern = re.compile(r'''(?P<quote>["'`])--headless(?:=[^"'`]*)?(?P=quote)''')
-    reviewed_cli_offsets = {
-        name: {match.start("flag") for match in syntax_matches(modules[name], COPILOT_CLI_HEADLESS_PATTERN)}
+    reviewed_cli_launches = [
+        (name, match.start("flag"))
         for name in paths
-    }
+        for match in syntax_matches(modules[name], COPILOT_CLI_HEADLESS_PATTERN)
+        if len(syntax_matches(modules[name], COPILOT_CLI_LAUNCHER_PATTERN)) == 1
+    ]
+    if len(reviewed_cli_launches) > 1:
+        raise ValueError("Expected at most one reviewed Copilot CLI native headless launch boundary")
     headless_owners = [
         name
         for name in paths
         for match in syntax_matches(modules[name], headless_pattern)
-        if match.start() not in reviewed_cli_offsets[name]
+        if (name, match.start()) not in reviewed_cli_launches
     ]
     if headless_owners != [server]:
         raise ValueError("Expected exactly one reviewed native headless launch boundary in the live server")

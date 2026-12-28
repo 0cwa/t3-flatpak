@@ -293,6 +293,11 @@ class PreviewPatchTests(unittest.TestCase):
         for changed in (
             modules[copilot].replace("`--no-auto-update`", "`--remote-debugging-pipe`"),
             modules[copilot] + 'const chrome=[`--headless`];',
+            # The same arguments outside the SDK's launcher module, or twice.
+            modules[copilot].replace("startCLIServer", "launchChrome"),
+            modules[copilot] + 'class Other{run(){return[...this.connectionExtraArgs,`--headless`,`--no-auto-update`]}}',
+            # Division after a function expression must not hide a flag.
+            modules[copilot] + 'const n=function(){} / launch([`--headless`]) / 2;',
         ):
             with self.subTest(changed=changed[-60:]):
                 with self.assertRaisesRegex(ValueError, "native headless launch boundary"):
@@ -306,9 +311,38 @@ class PreviewPatchTests(unittest.TestCase):
             ('const o={a:1}/2,t=`${o}`;import("./d.mjs");', {"./d.mjs"}),
             ('const v=f(x)/2/`${import("./e.mjs")}`;', {"./e.mjs"}),
             ('const c=`${(()=>{return 1})()}`;import("./f.mjs");', {"./f.mjs"}),
+            ('function f(){}/`/.test(x);import("./g.mjs");', {"./g.mjs"}),
+            ('class A extends B{}/`/.test(x);import("./h.mjs");', {"./h.mjs"}),
+            ('export default function(){}/`/.test(x);import("./i.mjs");', {"./i.mjs"}),
         ):
             with self.subTest(source=source):
                 self.assertEqual(PATCH.module_imports(source), expected)
+
+    def test_slash_after_function_or_class_expression_is_division(self):
+        for expression in (
+            "function(){}",
+            "function named(a={},{b}={}){if(a){}}",
+            "async function(){}",
+            "async/* gap */function*(){}",
+            "class{}",
+            "class A extends f({}){m(){}}",
+            "class extends class{}{}",
+            "new class{}",
+            "{a:1,class:2,function:3}",
+        ):
+            for source in (
+                f'const n={expression}/2;import("./after.mjs");',
+                f'const n={expression} / import("./after.mjs") / 2;',
+            ):
+                with self.subTest(source=source):
+                    self.assertEqual(PATCH.module_imports(source), {"./after.mjs"})
+        # Keywords used as names must not mark a later block as an expression.
+        for source in (
+            'const o={a:1,class:2};if(x){}/`/.test(y);import("./after.mjs");',
+            'import{a,class as b}from"./after.mjs";if(x){}/`/.test(y);',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(PATCH.module_imports(source), {"./after.mjs"})
 
     def test_android_hub_patch_rejects_moved_or_duplicated_sites(self):
         hub_pin = f'var deviceToolVersions = {{"expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};'
