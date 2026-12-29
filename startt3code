@@ -21,9 +21,32 @@ else
         printf 'startt3code: cannot create private temporary storage in the app cache\n' >&2
         exit 1
     fi
+    # Flatpak gives each launch its own PID namespace. A detached agent may
+    # still need scratch after Electron exits. Ignore bwrap (PID 1), the
+    # launcher and its cleanup subshell, and let the last user finish.
+    temp_session_busy() {
+        local proc
+        for proc in /proc/[0-9]*; do
+            case "$proc" in
+                /proc/1|/proc/$$|/proc/"$BASHPID") continue ;;
+            esac
+            return 0
+        done
+        return 1
+    }
+    cleanup_temp_dir() {
+        if [[ -f /.flatpak-info && $PPID == 1 ]] && temp_session_busy; then
+            (
+                while temp_session_busy; do sleep 1 || exit; done
+                rm -rf -- "$1"
+            ) </dev/null >/dev/null 2>&1 &
+        else
+            rm -rf -- "$1"
+        fi
+    }
     # Capture the generated path now so cleanup never follows a later change
     # to TMPDIR into user-owned storage.
-    printf -v temp_cleanup 'rm -rf -- %q' "$temp_dir"
+    printf -v temp_cleanup 'cleanup_temp_dir %q' "$temp_dir"
     trap "$temp_cleanup" EXIT
     unset temp_root temp_cleanup
 fi

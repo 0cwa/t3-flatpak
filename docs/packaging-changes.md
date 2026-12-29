@@ -47,8 +47,9 @@ browser-isolation boundaries, see [`flatpak-security.md`](flatpak-security.md).
   Unix socket paths short even with long home directory names. Resolves
   symlinked parents in both cases for Codex's `--output-last-message` (#48).
   An exit trap removes only the directory this launcher created, preserving
-  overrides and other sessions. Uncatchable termination can leave leftovers;
-  there is no age-based pruning of potentially active agent files.
+  overrides and other sessions. If processes remain in the Flatpak instance,
+  cleanup runs in the background after they exit. Uncatchable termination can
+  leave leftovers. There is no age-based pruning of potentially active files.
 - On Wayland, passes `--ozone-platform-hint=auto`, `--enable-wayland-ime`, and
   `--wayland-text-input-version=3`, plus `--disable-gpu-sandbox` when
   `/dev/nvidia0` exists.

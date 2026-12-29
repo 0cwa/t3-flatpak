@@ -139,6 +139,13 @@ flatpak run --user --command=bash "$app" -ec '
     # Record the app-cache backing name so the host can verify EXIT cleanup.
     basename -- "$TMPDIR" > "$NPM_CONFIG_CACHE/$fixture_id/temp-session"
     printf "%s\n" "temporary-$fixture_name" > "$TMPDIR/scratch-marker"
+    # A detached agent must still be able to read scratch after Bash exits.
+    launcher=$BASHPID
+    (
+        while kill -0 "$launcher" 2>/dev/null; do sleep 0.05; done
+        cat "$TMPDIR/scratch-marker" > "$NPM_CONFIG_CACHE/$fixture_id/after-exit"
+    ) </dev/null >/dev/null &
+    disown
 
     printf "%s\n" "histfile-marker-$fixture_name" >> "$HISTFILE"
 
@@ -167,6 +174,11 @@ test -f "$app_root/data/npm-global/$fixture_id/marker.txt"
 test -f "$app_root/cache/npm/$fixture_id/marker.txt"
 temp_session=$(cat "$app_root/cache/npm/$fixture_id/temp-session")
 [[ "$temp_session" =~ ^session\.[A-Za-z0-9]{10}$ ]]
+for _ in {1..100}; do
+    [[ -e "$app_root/cache/tmp/t3code/$temp_session" ]] || break
+    sleep 0.05
+done
+test "$(cat "$app_root/cache/npm/$fixture_id/after-exit")" = "temporary-$fixture_name"
 test ! -e "$app_root/cache/tmp/t3code/$temp_session"
 test ! -e "$HOME/.cache/npm/$fixture_id"
 grep -Fqx "histfile-marker-$fixture_name" "$app_root/.local/state/bash/history"
