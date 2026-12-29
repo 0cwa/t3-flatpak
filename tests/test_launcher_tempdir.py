@@ -143,8 +143,11 @@ pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps({
         no_search.mkdir(mode=0o600)
         dangling = self.root / "dangling"
         dangling.symlink_to("missing")
-        for path in (self.root / "missing", not_a_dir, read_only, no_search, dangling):
+        for path in (self.root / "missing", not_a_dir, dangling, read_only, no_search):
             with self.subTest(path=path):
+                # Container root may bypass mode bits just like Bash's -w and -x.
+                if path in (read_only, no_search) and os.access(path, os.W_OK | os.X_OK):
+                    self.skipTest("directory is writable and searchable by this user")
                 result = self.launch(env={**self.env, "TMPDIR": str(path)})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(str(path), result.stderr)
