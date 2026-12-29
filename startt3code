@@ -1,15 +1,32 @@
 #!/usr/bin/env bash
 
-# Flatpak can expose the app runtime directory through a symlink. Codex's
-# --output-last-message rejects symlinked parent directories.
-runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-runtime_app_dir="$(realpath -m -- "$runtime_dir/app/${FLATPAK_ID:-com.t3tools.t3code}" 2>/dev/null || true)"
-if [[ -n "$runtime_app_dir" && -d "$runtime_app_dir" && -w "$runtime_app_dir" && -x "$runtime_app_dir" ]]; then
-    export TMPDIR="$runtime_app_dir"
+# Agent scratchpads can be large: keep them off the shared runtime tmpfs.
+# Like Flatpak's /var/tmp, the app cache persists on the host. Give each run
+# its own private directory and delete only that directory when it exits.
+if [[ -n "${TMPDIR:-}" ]]; then
+    if ! temp_dir=$(realpath -e -- "$TMPDIR") ||
+        [[ ! -d "$temp_dir" || ! -w "$temp_dir" || ! -x "$temp_dir" ]]; then
+        printf 'startt3code: TMPDIR is not a writable, searchable directory: %s\n' "$TMPDIR" >&2
+        exit 1
+    fi
 else
-    export TMPDIR="/tmp"
+    temp_root="${XDG_CACHE_HOME:-$HOME/.var/app/${FLATPAK_ID:-com.t3tools.t3code}/cache}/t3code/tmp"
+    if ! (umask 077; mkdir -p -- "$temp_root") ||
+        ! temp_root=$(realpath -e -- "$temp_root") ||
+        ! temp_dir=$(umask 077; mktemp -d -- "$temp_root/session.XXXXXXXXXX"); then
+        printf 'startt3code: cannot create private temporary storage in the app cache\n' >&2
+        exit 1
+    fi
+    # Capture the generated path now so cleanup never follows a later change
+    # to TMPDIR into user-owned storage.
+    printf -v temp_cleanup 'rm -rf -- %q' "$temp_dir"
+    trap "$temp_cleanup" EXIT
+    unset temp_root temp_cleanup
 fi
-unset runtime_dir runtime_app_dir
+# Codex's --output-last-message rejects symlinked parent directories (#48).
+# realpath above preserves that fix for explicit overrides as well.
+export TMPDIR="$temp_dir"
+unset temp_dir
 # Android is opt-in. Prefer an explicit SDK, including a deliberately mounted
 # read-only host SDK, and otherwise use the app-private setup helper's SDK.
 android_data="${XDG_DATA_HOME:-$HOME/.local/share}/t3code/android"

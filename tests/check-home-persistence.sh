@@ -89,6 +89,10 @@ flatpak run --user --command=bash "$app" -ec '
     test -w "$TMPDIR"
     test ! -L "$TMPDIR"
     test "$TMPDIR" = "$(realpath -- "$TMPDIR")"
+    test "$(dirname -- "$TMPDIR")" = "$(realpath -- "$XDG_CACHE_HOME/t3code/tmp")"
+    test "$(stat -c "%a" "$TMPDIR")" = 700
+    test "$(stat -c "%u" "$TMPDIR")" = "$(id -u)"
+    printf "Default temporary storage: %s (%s)\n" "$TMPDIR" "$(stat -f -c %T "$TMPDIR")"
     test "$HOME/.local/bin" -ef "$HOME/.var/app/com.t3tools.t3code/.local/bin"
     case ":$PATH:" in
         *":$HOME/.local/bin:$NPM_CONFIG_PREFIX/bin:"*|*":$HOME/.local/bin:"*":$NPM_CONFIG_PREFIX/bin:"*) ;;
@@ -131,6 +135,9 @@ flatpak run --user --command=bash "$app" -ec '
 
     mkdir -p "$NPM_CONFIG_CACHE/$fixture_id"
     printf "%s\n" "npm-cache-$fixture_name" > "$NPM_CONFIG_CACHE/$fixture_id/marker.txt"
+    # Record the app-cache backing name so the host can verify EXIT cleanup.
+    basename -- "$TMPDIR" > "$NPM_CONFIG_CACHE/$fixture_id/temp-session"
+    printf "%s\n" "temporary-$fixture_name" > "$TMPDIR/scratch-marker"
 
     printf "%s\n" "histfile-marker-$fixture_name" >> "$HISTFILE"
 
@@ -157,6 +164,9 @@ test "$(stat -c '%a' "$pi_backing/auth.json")" = 600
 test -f "$app_root/.claude/$fixture_id-claude-config/claude.json"
 test -f "$app_root/data/npm-global/$fixture_id/marker.txt"
 test -f "$app_root/cache/npm/$fixture_id/marker.txt"
+temp_session=$(cat "$app_root/cache/npm/$fixture_id/temp-session")
+[[ "$temp_session" =~ ^session\.[A-Za-z0-9]{10}$ ]]
+test ! -e "$app_root/cache/t3code/tmp/$temp_session"
 test ! -e "$HOME/.cache/npm/$fixture_id"
 grep -Fqx "histfile-marker-$fixture_name" "$app_root/.local/state/bash/history"
 test -f "$app_root/config/git/config"
@@ -221,4 +231,32 @@ flatpak run --user --command=bash "$app" -ec '
     grep -Fqx "histfile-marker-$fixture_name" "$HISTFILE"
 ' bash "$fixture_name" "$fixture_id" "$host_pi_canary" "$git_key" "${persist_dirs[@]}"
 
-printf '%s\n' 'App-private persisted directories, launcher-steered state, and ephemeral $HOME wipe checks passed.'
+# A run-level environment override must survive the launcher. /var/tmp is
+# Flatpak's persistent app-cache tmp mount; no extra filesystem permission is
+# needed. Add a symlinked parent to exercise the Codex regression from #48.
+flatpak run --user --env="TMPDIR=/var/tmp/$fixture_id/link/scratch" --command=bash "$app" -euc '
+    override_root="/var/tmp/$1"
+    test ! -e "$override_root"
+    mkdir -m 700 -- "$override_root"
+    trap '\''rm -rf -- "$override_root"'\'' EXIT
+    cleanup_trap=$(trap -p EXIT)
+    mkdir -m 750 -- "$override_root/physical"
+    mkdir -m 750 -- "$override_root/physical/scratch"
+    ln -s physical "$override_root/link"
+    expected=$(realpath -- "$TMPDIR")
+    # Confirm /var/tmp really is app-private cache storage in this sandbox.
+    test /var/tmp -ef "$XDG_CACHE_HOME/tmp"
+    zypak-wrapper() {
+        test "$TMPDIR" = "$expected"
+        test "$(stat -c "%a" "$TMPDIR")" = 750
+        printf "%s\n" override-scratch > "$TMPDIR/marker"
+    }
+    set --
+    source /app/bin/startt3code
+    test "$(trap -p EXIT)" = "$cleanup_trap"
+    test "$(cat "$expected/marker")" = override-scratch
+    test "$(stat -c "%a" "$expected")" = 750
+    printf "Temporary-storage override: %s (%s)\n" "$expected" "$(stat -f -c %T "$expected")"
+' bash "$fixture_id"
+
+printf '%s\n' 'App-private persistence, temporary storage and cleanup, overrides, and ephemeral $HOME wipe checks passed.'

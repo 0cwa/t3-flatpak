@@ -28,6 +28,15 @@ check verifies host-portal prerequisites, the sandbox boundary and persisted
 state, then all tool-extension, provider, browser, Android, and PR-watch checks.
 It must run under the disposable-account requirement above.
 
+The home-persistence check also inspects the installed launcher's default
+temporary directory: physical app-cache path, owner, mode `700`, and removal
+after the launcher shell exits. A `flatpak run --env=TMPDIR=...` fixture checks
+that overrides retain their contents and permissions and that symlinked
+parents are resolved for Codex (#48). It confirms the sandbox's `/var/tmp`
+mount matches app-private cache storage and reports its filesystem type.
+These are launcher checks with Electron stubbed; they do not run a real
+Codex or Claude session.
+
 Automatic update candidates pass these gates before changing `main` or
 creating their release tag. Release and Pages jobs test their own exact bundle
 or repository before uploading, publishing, or signing it. Fixture tests also
