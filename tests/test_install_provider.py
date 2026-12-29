@@ -16,7 +16,13 @@ class InstallProviderTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.home = self.root / "home"
         self.data = self.home / ".local" / "share"
-        self.home.mkdir()
+        self.local_bin = self.home / ".local" / "bin"
+        self.local_bin.mkdir(parents=True)
+        self.persisted_local_bin = (
+            self.home / ".var" / "app" / "com.t3tools.t3code" / ".local" / "bin"
+        )
+        self.persisted_local_bin.parent.mkdir(parents=True)
+        self.persisted_local_bin.symlink_to(self.local_bin)
         # The helper prepends this prefix and /app/bin to PATH. Put the fake
         # in the prefix so a bundled /app/bin/npm can never run in this test.
         self.fake_bin = self.data / "npm-global" / "bin"
@@ -32,6 +38,7 @@ class InstallProviderTest(unittest.TestCase):
         npm.chmod(0o755)
         self.env = {
             **os.environ,
+            "FLATPAK_ID": "com.t3tools.t3code",
             "HOME": str(self.home),
             "XDG_DATA_HOME": str(self.data),
             "XDG_CACHE_HOME": str(self.root / "cache"),
@@ -61,7 +68,9 @@ class InstallProviderTest(unittest.TestCase):
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(str(launcher), result.stderr)
-        self.assertIn("managed mode", result.stderr)
+        self.assertIn("one-click updates in T3 Code", result.stderr)
+        self.assertIn(f"remove {launcher}", result.stderr)
+        self.assertNotIn("managed mode", result.stderr)
         self.assertFalse(self.marker.exists())
         self.assertEqual(launcher.read_text(), "legacy launcher\n")
 
@@ -114,8 +123,47 @@ class InstallProviderTest(unittest.TestCase):
                 result = self.run_installer(provider)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(str(launcher), result.stderr)
-                self.assertIn("managed mode", result.stderr)
+                self.assertIn("one-click updates in T3 Code", result.stderr)
+                self.assertNotIn("managed mode", result.stderr)
                 self.assertFalse(self.marker.exists())
+
+    def test_foreign_npm_bin_symlink_refuses_before_npm(self):
+        npm_codex = self.data / "npm-global" / "bin" / "codex"
+        npm_codex.symlink_to(self.home / ".local" / "bin" / "codex")
+        result = self.run_installer("codex")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(npm_codex), result.stderr)
+        self.assertIn(f"Remove {npm_codex}", result.stderr)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(npm_codex.readlink(), self.home / ".local" / "bin" / "codex")
+
+    def test_npm_bin_symlink_through_external_node_modules_link_refuses(self):
+        external = self.data / "providers" / "codex" / "old"
+        (external / "bin").mkdir(parents=True)
+        (external / "bin" / "codex").write_text("legacy codex\n")
+        pkg_link = self.data / "npm-global" / "lib" / "node_modules" / "@openai" / "codex"
+        pkg_link.parent.mkdir(parents=True)
+        pkg_link.symlink_to(external)
+        npm_codex = self.data / "npm-global" / "bin" / "codex"
+        npm_codex.symlink_to("../lib/node_modules/@openai/codex/bin/codex")
+        result = self.run_installer("codex")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(npm_codex), result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_valid_npm_bin_symlink_into_node_modules_runs(self):
+        target = (
+            self.data / "npm-global" / "lib" / "node_modules"
+            / "@openai" / "codex" / "bin" / "codex.js"
+        )
+        target.parent.mkdir(parents=True)
+        target.write_text("#!/usr/bin/env node\n")
+        target.chmod(0o755)
+        npm_codex = self.data / "npm-global" / "bin" / "codex"
+        npm_codex.symlink_to("../lib/node_modules/@openai/codex/bin/codex.js")
+        result = self.run_installer("codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("install -g @openai/codex@latest", self.marker.read_text())
 
     def test_pi_uses_ignore_scripts_and_opencode_installs(self):
         pi_result = self.run_installer("pi")
@@ -144,6 +192,80 @@ class InstallProviderTest(unittest.TestCase):
             "usage: t3code-install-provider {codex|claude|opencode|pi}",
         )
         self.assertFalse(self.marker.exists())
+
+    def test_zero_and_two_arguments_exit_2_with_usage(self):
+        expected = "usage: t3code-install-provider {codex|claude|opencode|pi}"
+        for argv in ((), ("codex", "claude")):
+            with self.subTest(argv=argv):
+                result = subprocess.run(
+                    ["bash", str(INSTALLER), *argv],
+                    env=self.env,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stderr.strip(), expected)
+                self.assertFalse(self.marker.exists())
+
+    def test_symlinked_home_alias_matches_canonical_target(self):
+        # Simulate /home -> /var/home where XDG_DATA_HOME uses the alias path
+        # while the ~/.local/bin symlink points to the canonical path.
+        var_home = self.root / "var" / "home"
+        var_home.mkdir(parents=True)
+        canonical_home = var_home / "alice"
+        canonical_home.mkdir()
+        alias_home = self.root / "alias-home"
+        alias_home.symlink_to(canonical_home)
+
+        local_bin = canonical_home / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        persisted = canonical_home / ".var" / "app" / "com.t3tools.t3code" / ".local" / "bin"
+        persisted.parent.mkdir(parents=True)
+        persisted.symlink_to(local_bin)
+
+        canonical_npm_dir = canonical_home / ".local" / "share" / "npm-global" / "bin"
+        canonical_npm_dir.mkdir(parents=True)
+        npm_stub = canonical_npm_dir / "npm"
+        npm_stub.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" > '{self.marker}'\n")
+        npm_stub.chmod(0o755)
+        canonical_codex = canonical_npm_dir / "codex"
+        canonical_codex.write_text("#!/bin/sh\n")
+        canonical_codex.chmod(0o755)
+
+        (local_bin / "codex").symlink_to(canonical_codex)
+
+        env = {
+            **self.env,
+            "HOME": str(alias_home),
+            "XDG_DATA_HOME": str(alias_home / ".local" / "share"),
+        }
+        result = subprocess.run(
+            ["bash", str(INSTALLER), "codex"],
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("install -g @openai/codex@latest", self.marker.read_text())
+
+    def test_relative_private_symlink_to_npm_bin_runs(self):
+        npm_bin = self.data / "npm-global" / "bin" / "codex"
+        npm_bin.write_text("#!/bin/sh\n")
+        npm_bin.chmod(0o755)
+        self.add_private_binary("codex", Path("../share/npm-global/bin/codex"))
+        result = self.run_installer("codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("install -g @openai/codex@latest", self.marker.read_text())
+
+    def test_non_persisted_home_local_bin_is_not_treated_as_shadowing(self):
+        # Under --filesystem=home, ~/.local/bin is the host directory rather than
+        # ~/.var/app/$FLATPAK_ID/.local/bin, so host binaries must not block install.
+        self.persisted_local_bin.unlink()
+        self.persisted_local_bin.mkdir()
+        self.add_private_binary("codex")
+        result = self.run_installer("codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("install -g @openai/codex@latest", self.marker.read_text())
 
 
 if __name__ == "__main__":

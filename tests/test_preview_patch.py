@@ -34,6 +34,52 @@ def write_archive(path, modules):
     path.write_bytes(struct.pack("<4I", 4, size + 4, size, len(encoded)) + encoded + padding + payload)
 
 
+DESKTOP_MAIN_FIXTURE = '''var ElectronSafeStorage = class extends Service$1()("@t3tools/desktop/electron/ElectronSafeStorage") {};
+const make$47 = gen(function* () {
+\tconst platform = yield* Platform;
+\treturn ElectronSafeStorage.of({
+\t\tisEncryptionAvailable: try_({
+\t\t\ttry: () => electron.safeStorage.isEncryptionAvailable(),
+\t\t\tcatch: (cause) => new ElectronSafeStorageAvailabilityError({ cause })
+\t\t}),
+\t\tencryptString: fn("ElectronSafeStorage.encryptString")(function(value) {
+\t\t\treturn try_({
+\t\t\t\ttry: () => electron.safeStorage.encryptString(value),
+\t\t\t\tcatch: (cause) => new ElectronSafeStorageEncryptError({ cause })
+\t\t\t});
+\t\t}),
+\t\tdecryptString: fn("ElectronSafeStorage.decryptString")(function(value) {
+\t\t\treturn try_({
+\t\t\t\ttry: () => electron.safeStorage.decryptString(Buffer.from(value)),
+\t\t\t\tcatch: (cause) => new ElectronSafeStorageDecryptError({ cause })
+\t\t\t});
+\t\t}),
+\t\tselectedStorageBackend: sync(() => {
+\t\t\tif (platform !== "linux") return none$2();
+\t\t\ttry {
+\t\t\t\treturn fromNullishOr(electron.safeStorage.getSelectedStorageBackend());
+\t\t\t} catch {
+\t\t\t\treturn none$2();
+\t\t\t}
+\t\t})
+\t});
+});
+'''
+
+
+PAINT_FIXTURE = """function nudgePaint(webContents, nativeCaptures, PAINT_NUDGE_IN_FLIGHT) {
+        const inFlight = nativeCaptures.get(webContents) ?? 0;
+        if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
+            nativeCaptures.set(webContents, inFlight + 1);
+            const settled = () => {
+                nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
+            };
+            webContents.capturePage().then(settled, settled);
+        }
+}""".replace("    ", "\t")
+DESKTOP_MAIN_FIXTURE += PAINT_FIXTURE
+
+
 def integration_modules(suffix="new", symbol="901"):
     """Small contract fixtures with regenerated filenames and symbol numbers."""
     server = PATCH.MODULE_ROOT + f"server-{suffix}.mjs"
@@ -47,6 +93,7 @@ def integration_modules(suffix="new", symbol="901"):
     runtime_source = "\n".join([
         "function evaluatePullRequestWatch() {}",
         "const makeDeviceHubOperations = () => {};",
+        f'var deviceToolVersions = {{"agent-device": "0.22.0", "expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};',
         "const noticeKind = command.notification?.source.kind;",
         "const SCREENSHOT_TIMEOUT = seconds$8(20);",
         PATCH.PR_WATCH_GOAL_BEFORE, PATCH.PR_WATCH_GOAL_GATE_BEFORE,
@@ -64,6 +111,7 @@ def integration_modules(suffix="new", symbol="901"):
         # Unreferenced chunks must not be selected just because anchors match.
         PATCH.MODULE_ROOT + "unused-server.mjs": server_source,
         PATCH.MODULE_ROOT + "unused-runtime.mjs": runtime_source,
+        PATCH.DESKTOP_MAIN: DESKTOP_MAIN_FIXTURE,
     }
     return modules, server, runtime
 
@@ -119,6 +167,7 @@ def minified_integration_modules(suffix="abc123", symbol="E7"):
         'if(e!==void 0&&n!==void 0&&t?.providerSessionId!=null&&(!fe||t.goal?.status===`active`)&&(i===void 0||!S_(i))){'
         'let n=yield*_.get(t.providerSessionId).pipe(H(()=>rl()));'
         'ec(n)&&!(yield*stopReachedRun(r,r.threadId,e.id))&&(E={type:`steer_active`,targetRunId:e.id})}}}'
+        f'var aX={{"agent-device":`0.22.0`,"expo-device-hub":`{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}`}};'
         'const WX=Dp(20),KAe=Dp(45),makeDeviceHubOperations=e=>({'
         'shot:()=>x.pipe(J(Xe),J(e=>e.arrayBuffer),L(e=>new Uint8Array(e)),pl,q2(WX),'
         'j(e=>new dn({operation:`screenshot`,reason:`hub_error`,cause:e}))),'
@@ -136,28 +185,218 @@ def minified_integration_modules(suffix="abc123", symbol="E7"):
         PATCH.MODULE_ROOT + f"local-cli-{suffix}.mjs": runtime_source,
         PATCH.MODULE_ROOT + f"unused-server-{suffix}.mjs": server_source,
         PATCH.MODULE_ROOT + f"unused-runtime-{suffix}.mjs": runtime_source,
+        PATCH.DESKTOP_MAIN: DESKTOP_MAIN_FIXTURE,
     }
     return modules, server, runtime
 
 
+V015_PR_WATCH = (
+    'function evaluatePullRequestWatch(){'
+    'let t=E.map(e=>e.name),n=u&&d.length===0?t:d,r=E.some(isFailedCheck),'
+    'a=t.some(e=>!n.includes(e)),'
+    'o=!r&&n.length>0?y.filter(e=>e.required!==!0&&f.includes(e.name)).map(e=>e.name):[],'
+    'h=b.length===0&&m.length===0&&y.every(e=>e.status!==`pending`);'
+    'if(f=o,ee&&(n.length===0||a))(!s||e.checksPending===!0&&h)&&i.push({kind:`checks-passed`,count:E.length,required:T.length>0}),f=[];'
+    'else if(h&&o.length>0)i.push({kind:`checks-passed`,count:y.length,required:!1}),f=[];'
+    'else if(r){}return i}'
+    'function format(e,t){switch(e.kind){'
+    'case`checks-passed`:return[`- All ${e.count} ${e.required?`required `:``}${e.count===1?`check`:`checks`} passed${t.commit}.`];'
+    '}}'
+    'const Px={"checks-passed":`checks passed`,};'
+)
+# v0.1.18 keeps owed checks while a hold is known and makes the passed branch a block.
+V018_PR_WATCH = V015_PR_WATCH.replace(
+    'if(f=o,ee&&(n.length===0||a))(!s||e.checksPending===!0&&h)&&i.push('
+    '{kind:`checks-passed`,count:E.length,required:T.length>0}),f=[];',
+    'if(f=!r&&n.length>0&&m.length>0?f:o,ee&&(n.length===0||a)){let t=e.checksPending===!0;'
+    '(s?e.checksPending===!0&&h:T.length>0||t)&&i.push('
+    '{kind:`checks-passed`,count:E.length,required:T.length>0}),f=[]}',
+)
+
+
+def minified_v018_integration_modules(suffix="def456"):
+    """v0.1.18 shapes: split PR watch chunk, layerApplication, Copilot CLI and regex quirks."""
+    modules, server, runtime = minified_integration_modules(suffix)
+    pr_watch = PATCH.MODULE_ROOT + f"pullRequestWatch-{suffix}.mjs"
+    copilot = PATCH.MODULE_ROOT + f"dist-{suffix}.mjs"
+    search = PATCH.MODULE_ROOT + f"messageSearchIndex-{suffix}.mjs"
+    assert V015_PR_WATCH in modules[runtime] and V018_PR_WATCH != V015_PR_WATCH
+    server_source = modules[server].replace(
+        f'import{{evaluatePullRequestWatch}}from"./runtime-{suffix}.mjs";',
+        f'import"./runtime-{suffix}.mjs";import{{evaluatePullRequestWatch}}from"./pullRequestWatch-{suffix}.mjs";'
+        f'import"./dist-{suffix}.mjs";import"./messageSearchIndex-{suffix}.mjs";',
+    ).replace(
+        'let n=IS.randomUUID(),r=dS.join(downloadDir(e),n);',
+        'let n=IS.randomUUID(),r=dS.extname(t.suggestedFilename()).toLowerCase(),'
+        'a=dS.join(downloadDir(e),/^\\.[a-z0-9]{1,10}$/.test(r)?`${n}${r}`:n);',
+    ).replace('await t.saveAs(r)}', 'await t.saveAs(a)}').replace(
+        'export{sTe as runServer};', 'export{l2e as layerApplication};'
+    )
+    runtime_source = modules[runtime].replace(V015_PR_WATCH, '') + (
+        'function reportsBackgroundWork(t){let u=t.notification?.source.kind;return u===`monitor`}'
+    )
+    modules.update({
+        server: server_source,
+        runtime: runtime_source,
+        pr_watch: V018_PR_WATCH,
+        copilot: (
+            'class CopilotClient{async startCLIServer(){'
+            'let n=[...this.connectionExtraArgs,`--headless`,`--no-auto-update`];return n}}'
+        ),
+        # A regex right after a block or a statement header, holding backticks
+        # and parentheses, must not open a template literal.
+        search: (
+            'function scan(t,i,a,e){for(let e of t){i.set(e,{end:1})}/ {4}|\\t|```|~~~/.test(t)&&a(t);'
+            'for(let e of Object.keys(t))/^(?:`|\\()/.test(e)&&a(e);'
+            'if(e)/[)`]/.test(e)&&a(e);'
+            'let o={a:1}/2;return`${o}`}'
+            'import(`./after-regex-{suffix}.mjs`);'
+        ).replace("{suffix}", suffix),
+        PATCH.MODULE_ROOT + f"after-regex-{suffix}.mjs": "export{};",
+    })
+    return modules, server, runtime, pr_watch
+
+
 class PreviewPatchTests(unittest.TestCase):
+    def test_minified_v018_archive_patches_split_pr_watch_and_new_shapes(self):
+        modules, server, runtime, pr_watch = minified_v018_integration_modules()
+        resolved = PATCH.resolve_modules(dict(modules))
+        self.assertEqual(
+            (resolved["server"], resolved["runtime"], resolved["pr_watch"]), (server, runtime, pr_watch)
+        )
+        self.assertIn(PATCH.MODULE_ROOT + "after-regex-def456.mjs", resolved["active_paths"])
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            PATCH.patch_archive(archive)
+            updated = PATCH.read_archive_modules(archive)
+            self.assertEqual(updated[server].count("__t3PreviewSaveDownload("), 2)
+            self.assertIn("__t3PreviewSaveDownload(t,a)", updated[server])
+            self.assertNotIn(".saveAs(", updated[server])
+            self.assertIn("remaining-checks-finished", updated[pr_watch])
+            self.assertIn(
+                '(f.includes(e.name)||(ee||m.length>0&&E.every(__gate=>__gate.status!=="pending"))&&e.status==="pending")',
+                updated[pr_watch],
+            )
+            # Keep late jobs during a hold, but defer the wake until approval.
+            self.assertIn("if(f=!r&&n.length>0&&m.length>0?[...new Set([...f,...o])]:o,", updated[pr_watch])
+            self.assertIn("else if(ee&&o.length>0&&m.length===0&&!y.some(", updated[pr_watch])
+            self.assertIn("pullRequest!==void 0", updated[runtime])
+            self.assertIn(PATCH.ANDROID_MISSING_SDK_AFTER, updated[runtime])
+            self.assertNotIn("remaining-checks-finished", updated[runtime])
+            installed = PATCH.resolve_archive(archive)
+            self.assertEqual((installed["runtime"], installed["pr_watch"]), (runtime, pr_watch))
+
+    def test_v018_download_destination_must_keep_the_reviewed_extension_check(self):
+        modules, server, _, _ = minified_v018_integration_modules()
+        source = modules[server]
+        self.assertIn("__t3PreviewSaveDownload(t,a)", PATCH.patch_server(source))
+        check = "/^\\.[a-z0-9]{1,10}$/.test(r)?`${n}${r}`:n"
+        for before, after in (
+            (check, "`${n}${r}`"),
+            (check, "r?`${n}${r}`:n"),
+            (check, check.replace("[a-z0-9]{1,10}", ".*")),
+            (check, check.replace("$/", "/")),
+            (check, check.replace(".test(r)", ".test(n)")),
+            (check, check.replace("`${n}${r}`", "t.suggestedFilename()")),
+            (check, check.replace("`${n}${r}`", "`${n}/../${r}`")),
+            ("let n=IS.randomUUID()", "let n=t.suggestedFilename()"),
+        ):
+            with self.subTest(after=after):
+                self.assertEqual(source.count(before), 1)
+                with self.assertRaisesRegex(ValueError, "exactly one launch/transfer site"):
+                    PATCH.patch_server(source.replace(before, after))
+
+    def test_v015_pr_watch_wake_is_unchanged_by_v018_hold_guard(self):
+        patched = PATCH.patch_pr_watch_completion(V015_PR_WATCH)
+        self.assertIn('(f.includes(e.name)||ee&&e.status==="pending")', patched)
+        self.assertIn("else if(ee&&o.length>0&&!y.some(", patched)
+
+    def test_v018_copilot_cli_is_the_only_exempt_headless_flag(self):
+        modules, server, _, _ = minified_v018_integration_modules()
+        copilot = PATCH.MODULE_ROOT + "dist-def456.mjs"
+        for changed in (
+            modules[copilot].replace("`--no-auto-update`", "`--remote-debugging-pipe`"),
+            modules[copilot] + 'const chrome=[`--headless`];',
+            # The same arguments outside the SDK's launcher module, or twice.
+            modules[copilot].replace("startCLIServer", "launchChrome"),
+            modules[copilot] + 'class Other{run(){return[...this.connectionExtraArgs,`--headless`,`--no-auto-update`]}}',
+            # Division after a function expression must not hide a flag.
+            modules[copilot] + 'const n=function(){} / launch([`--headless`]) / 2;',
+        ):
+            with self.subTest(changed=changed[-60:]):
+                with self.assertRaisesRegex(ValueError, "native headless launch boundary"):
+                    PATCH.resolve_modules({**modules, copilot: changed})
+
+    def test_regex_after_block_or_statement_header_is_not_division(self):
+        for source, expected in (
+            ('if(x){}/`/.test(y);import("./a.mjs");', {"./a.mjs"}),
+            ('for(const k of o)/`/.test(k);import("./b.mjs");', {"./b.mjs"}),
+            ('while(f(x))/[(`]/.test(x);import("./c.mjs");', {"./c.mjs"}),
+            ('const o={a:1}/2,t=`${o}`;import("./d.mjs");', {"./d.mjs"}),
+            ('const v=f(x)/2/`${import("./e.mjs")}`;', {"./e.mjs"}),
+            ('const c=`${(()=>{return 1})()}`;import("./f.mjs");', {"./f.mjs"}),
+            ('function f(){}/`/.test(x);import("./g.mjs");', {"./g.mjs"}),
+            ('class A extends B{}/`/.test(x);import("./h.mjs");', {"./h.mjs"}),
+            ('export default function(){}/`/.test(x);import("./i.mjs");', {"./i.mjs"}),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(PATCH.module_imports(source), expected)
+
+    def test_slash_after_function_or_class_expression_is_division(self):
+        for expression in (
+            "function(){}",
+            "function named(a={},{b}={}){if(a){}}",
+            "async function(){}",
+            "async/* gap */function*(){}",
+            "class{}",
+            "class A extends f({}){m(){}}",
+            "class extends class{}{}",
+            "new class{}",
+            "{a:1,class:2,function:3}",
+        ):
+            for source in (
+                f'const n={expression}/2;import("./after.mjs");',
+                f'const n={expression} / import("./after.mjs") / 2;',
+            ):
+                with self.subTest(source=source):
+                    self.assertEqual(PATCH.module_imports(source), {"./after.mjs"})
+        # Keywords used as names must not mark a later block as an expression.
+        for source in (
+            'const o={a:1,class:2};if(x){}/`/.test(y);import("./after.mjs");',
+            'import{a,class as b}from"./after.mjs";if(x){}/`/.test(y);',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(PATCH.module_imports(source), {"./after.mjs"})
+
     def test_android_hub_patch_rejects_moved_or_duplicated_sites(self):
-        sites = (PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE)
-        source = "\n".join((*sites, json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE), "const SCREENSHOT_TIMEOUT = seconds(20);"))
+        hub_pin = f'var deviceToolVersions = {{"expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};'
+        sites = (
+            (PATCH.ANDROID_HUB_SPAWN_BEFORE, "exactly one reviewed hub site"),
+            (PATCH.ANDROID_SHUTDOWN_BEFORE, "exactly one reviewed shutdown site"),
+        )
+        source = "\n".join((
+            hub_pin,
+            *(site for site, _ in sites),
+            json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE),
+            "const SCREENSHOT_TIMEOUT = seconds(20);",
+        ))
         result = PATCH.patch_android_device_operations(source)
         self.assertIn(PATCH.ANDROID_HUB_SPAWN_AFTER, result)
         self.assertIn(PATCH.ANDROID_SHUTDOWN_AFTER, result)
-        for site in sites:
+        for site, expected_error in sites:
             with self.subTest(site=site):
-                with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site"):
+                with self.assertRaisesRegex(ValueError, expected_error):
                     PATCH.patch_android_device_operations(source.replace(site, "changed upstream"))
-                with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site"):
+                with self.assertRaisesRegex(ValueError, expected_error):
                     PATCH.patch_android_device_operations(source + site)
 
     def test_android_node_arguments_preserve_platform_preloads_and_shutdown_timeout(self):
+        hub_pin = f'var deviceToolVersions = {{"expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};'
         for suffix in ("", "$8"):
             with self.subTest(suffix=suffix):
                 source = "\n".join((
+                    hub_pin,
                     PATCH.ANDROID_NODE_ARGS_BEFORE,
                     f"const ANDROID_SHUTDOWN_TIMEOUT = seconds{suffix}(45);",
                     'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
@@ -173,19 +412,22 @@ class PreviewPatchTests(unittest.TestCase):
                 self.assertEqual(result.count("ANDROID_SHUTDOWN_TIMEOUT).pipe"), 1)
 
         base_source = "\n".join((
+            hub_pin,
             PATCH.ANDROID_NODE_ARGS_BEFORE,
             "const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);",
             'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
             json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE_013),
             "const SCREENSHOT_TIMEOUT = seconds$8(20);",
         ))
-        for invalid in (base_source.replace(PATCH.ANDROID_NODE_ARGS_BEFORE, "changed helper"),
-                        base_source + PATCH.ANDROID_NODE_ARGS_BEFORE,
-                        base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", ""),
-                        base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", "const ANDROID_SHUTDOWN_TIMEOUT = seconds$9(45);"),
-                        base_source.replace("ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))", "")):
+        for invalid, expected_error in (
+            (base_source.replace(PATCH.ANDROID_NODE_ARGS_BEFORE, "changed helper"), "exactly one reviewed hub site"),
+            (base_source + PATCH.ANDROID_NODE_ARGS_BEFORE, "exactly one reviewed hub site"),
+            (base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", ""), "exactly one reviewed shutdown site"),
+            (base_source.replace("const ANDROID_SHUTDOWN_TIMEOUT = seconds$8(45);", "const ANDROID_SHUTDOWN_TIMEOUT = seconds$9(45);"), "exactly one reviewed shutdown site"),
+            (base_source.replace("ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))", ""), "exactly one reviewed shutdown site"),
+        ):
             with self.subTest(invalid=invalid[-80:]):
-                with self.assertRaisesRegex(ValueError, "exactly one reviewed hub site / missing-SDK reason"):
+                with self.assertRaisesRegex(ValueError, expected_error):
                     PATCH.patch_android_device_operations(invalid)
 
     def test_pr_watch_completion_supports_v013_and_v014_owed_expressions(self):
@@ -254,7 +496,9 @@ class PreviewPatchTests(unittest.TestCase):
                 self.assertIn(PATCH.ANDROID_MISSING_SDK_AFTER, updated[runtime])
                 self.assertIn(PATCH.PR_WATCH_COMPLETION_REPLACEMENTS[0][1], updated[runtime])
                 self.assertIn(PATCH.PR_WATCH_GOAL_AFTER, updated[runtime])
-                for filename in modules.keys() - {server, runtime}:
+                self.assertIn(PATCH.SAFE_STORAGE_HELPER, PATCH.read_archive_entry(archive, PATCH.DESKTOP_MAIN))
+                self.assertIn("stayHidden: true", PATCH.read_archive_entry(archive, PATCH.DESKTOP_MAIN))
+                for filename in modules.keys() - {server, runtime, PATCH.DESKTOP_MAIN}:
                     self.assertEqual(updated[filename], modules[filename])
 
     def test_changed_contracts_leave_the_entire_archive_untouched(self):
@@ -399,8 +643,9 @@ export function documentation() { return "from ./description.mjs"; }
             self.assertTrue(PATCH.patch_server(modules[server]).startswith("import "))
 
     def test_missing_sdk_reason_is_replaced_once_with_packaged_commands(self):
+        hub_pin = f'var deviceToolVersions = {{"expo-device-hub": "{PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};'
         source = "\n".join(
-            [PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE,
+            [hub_pin, PATCH.ANDROID_HUB_SPAWN_BEFORE, PATCH.ANDROID_SHUTDOWN_BEFORE,
              json.dumps(PATCH.ANDROID_MISSING_SDK_BEFORE), "const SCREENSHOT_TIMEOUT = seconds(20);"]
         )
         result = PATCH.patch_android_device_operations(source)
@@ -575,7 +820,8 @@ export function documentation() { return "from ./description.mjs"; }
             self.assertIn("pullRequest!==void 0", updated[runtime])
             self.assertIn('t==="linux"?["--import","/app/lib/t3-android/device-hub.mjs",e]:[e]', updated[runtime])
             self.assertIn(PATCH.ANDROID_MISSING_SDK_AFTER, updated[runtime])
-            for filename in modules.keys() - {server, runtime}:
+            self.assertIn(PATCH.SAFE_STORAGE_HELPER, PATCH.read_archive_entry(archive, PATCH.DESKTOP_MAIN))
+            for filename in modules.keys() - {server, runtime, PATCH.DESKTOP_MAIN}:
                 self.assertEqual(updated[filename], modules[filename])
 
     def test_minified_v015_rejects_broken_contracts_and_partial_patches(self):
@@ -686,6 +932,151 @@ export function documentation() { return "from ./description.mjs"; }
             "export{helperA,sTe as runServer,helperB as exportedB};",
         )
         self.assertEqual(PATCH.resolve_modules(modules)["server"], server)
+
+    def test_android_expo_device_hub_version_contract_and_cli_lookup(self):
+        script = str(ROOT / "scripts/patch-preview-browser.py")
+        for label, builder in (("unminified", integration_modules), ("minified", minified_integration_modules)):
+            with self.subTest(fixture=label):
+                modules, _, runtime = builder()
+                with tempfile.TemporaryDirectory() as directory:
+                    archive = Path(directory) / "app.asar"
+                    write_archive(archive, modules)
+                    lookup = subprocess.run(
+                        [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(lookup.returncode, 0, lookup.stdout + lookup.stderr)
+                    self.assertEqual(lookup.stdout.strip(), PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION)
+
+                    # Installed CI runs lookup against an already-patched app.asar.
+                    PATCH.patch_archive(archive)
+                    patched_lookup = subprocess.run(
+                        [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(patched_lookup.returncode, 0, patched_lookup.stdout + patched_lookup.stderr)
+                    self.assertEqual(patched_lookup.stdout.strip(), PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION)
+
+                    # A bumped upstream version fails --check before Flatpak build, while CLI lookup reports it.
+                    bumped = {
+                        **modules,
+                        runtime: modules[runtime].replace(PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION, "0.27.0", 1),
+                    }
+                    write_archive(archive, bumped)
+                    original = archive.read_bytes()
+                    check = subprocess.run(
+                        [sys.executable, script, "--check", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(check.returncode, 0)
+                    self.assertIn("Android:", check.stderr)
+                    self.assertIn(PATCH.REVIEWED_EXPO_DEVICE_HUB_VERSION, check.stderr)
+                    self.assertIn("0.27.0", check.stderr)
+                    self.assertEqual(archive.read_bytes(), original)
+                    bumped_lookup = subprocess.run(
+                        [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(bumped_lookup.returncode, 0, bumped_lookup.stdout + bumped_lookup.stderr)
+                    self.assertEqual(bumped_lookup.stdout.strip(), "0.27.0")
+
+                    # Missing or duplicated version pins fail closed for both --check and CLI lookup.
+                    for bad_runtime in (
+                        modules[runtime].replace("expo-device-hub", "other-hub"),
+                        modules[runtime] + '\nconst dup = {"expo-device-hub": "0.26.1"};',
+                    ):
+                        write_archive(archive, {**modules, runtime: bad_runtime})
+                        with self.assertRaisesRegex(ValueError, "exactly one expo-device-hub version pin"):
+                            PATCH.patch_archive(archive, check=True)
+                        bad_lookup = subprocess.run(
+                            [sys.executable, script, "--print-expo-device-hub-version", str(archive)],
+                            capture_output=True, text=True, check=False,
+                        )
+                        self.assertNotEqual(bad_lookup.returncode, 0)
+                        self.assertIn("exactly one expo-device-hub version pin", bad_lookup.stderr)
+
+    def test_minified_android_shutdown_failure_uses_distinct_error(self):
+        modules, _, runtime = minified_integration_modules()
+        broken = modules[runtime].replace(
+            "postShutdown(`/api/devices/shutdown`,{platform:e.platform,id:e.id},KAe).pipe(fu(t=>emulatorExited(e.id)))",
+            "postShutdown(`/api/devices/shutdown`,{platform:e.platform,id:e.id},otherTimeout)",
+        )
+        with self.assertRaisesRegex(ValueError, "exactly one reviewed shutdown site"):
+            PATCH.patch_android_device_operations(broken)
+
+    def test_minified_pr_watch_preserves_renamed_is_failed_check_identifier(self):
+        modules, _, runtime = minified_integration_modules()
+        renamed = modules[runtime].replace("E.some(isFailedCheck)", "E.some(isFailedCheck$1)", 1)
+        patched = PATCH.patch_pr_watch_completion(renamed)
+        self.assertIn("isFailedCheck$1(__check)", patched)
+        self.assertNotIn("isFailedCheck(__check)", patched)
+
+    def test_stalled_guest_also_requests_a_bounded_hidden_host_frame(self):
+        patched = PATCH.patch_desktop_paint(PAINT_FIXTURE)
+        subprocess.run(["node", "-e", patched + """
+            const assert = require("node:assert/strict");
+            const calls = [];
+            const host = {
+                isDestroyed: () => false,
+                capturePage(rect, options) {
+                    calls.push([rect, options]);
+                    return Promise.reject(new Error("window closed"));
+                }
+            };
+            let guests = 0;
+            const guest = {hostWebContents: host, capturePage() {
+                guests++;
+                return new Promise(() => {});
+            }};
+            const pending = new WeakMap();
+            for (let i = 0; i < 4; i++) nudgePaint(guest, pending, 2);
+            assert.equal(guests, 2);
+            assert.deepEqual(calls, [[{x:0, y:0, width:1, height:1}, {stayHidden:true}]]);
+            setImmediate(() => {
+                nudgePaint(guest, pending, 2);
+                assert.equal(calls.length, 2);
+                host.isDestroyed = () => true;
+                nudgePaint({...guest}, pending, 2);
+                nudgePaint({...guest, hostWebContents:null}, pending, 2);
+                assert.equal(guests, 4);
+                assert.equal(calls.length, 2);
+            });
+        """], check=True)
+
+    def test_desktop_paint_requires_one_live_site(self):
+        for bad in (json.dumps(PAINT_FIXTURE), PAINT_FIXTURE * 2,
+                    PAINT_FIXTURE.replace("PAINT_NUDGE_IN_FLIGHT", "changed")):
+            with self.assertRaisesRegex(ValueError, "paint"):
+                PATCH.patch_desktop_paint(bad)
+
+    def test_desktop_safe_storage_patch_wraps_unique_service_and_fails_closed(self):
+        patched = PATCH.patch_desktop_safe_storage(DESKTOP_MAIN_FIXTURE)
+        self.assertIn(
+            f'const __t3SafeStorage = require("{PATCH.SAFE_STORAGE_HELPER}").wrapSafeStorage(electron.safeStorage);',
+            patched,
+        )
+        self.assertEqual(patched.count("__t3SafeStorage."), 4)
+        self.assertEqual(patched.count("electron.safeStorage."), 0)
+
+        # Already-patched, missing, or duplicated sites must fail closed.
+        for bad in (
+            patched,
+            "const other = 1;\n",
+            DESKTOP_MAIN_FIXTURE + "\n" + DESKTOP_MAIN_FIXTURE,
+        ):
+            with self.assertRaisesRegex(ValueError, "exactly one ElectronSafeStorage service"):
+                PATCH.patch_desktop_safe_storage(bad)
+
+        # Missing desktop main module in archive fails atomically.
+        modules, _, _ = integration_modules()
+        del modules[PATCH.DESKTOP_MAIN]
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "app.asar"
+            write_archive(archive, modules)
+            before = archive.read_bytes()
+            with self.assertRaisesRegex(ValueError, "Secret storage: Missing desktop main module"):
+                PATCH.patch_archive(archive)
+            self.assertEqual(archive.read_bytes(), before)
 
 
 if __name__ == "__main__":

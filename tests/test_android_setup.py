@@ -23,20 +23,6 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_SCRATCH_ROOT = (Path.home() / "agent-scratch/t3-flatpak/android-support/test-runs").resolve()
-TEST_SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
-assert TEST_SCRATCH_ROOT.is_relative_to((Path.home() / "agent-scratch").resolve())
-_process_data_root = TEST_SCRATCH_ROOT / "process-defaults"
-os.environ.update({
-    "HOME": str(_process_data_root / "home"),
-    "XDG_DATA_HOME": str(_process_data_root / "data"),
-    "XDG_CONFIG_HOME": str(_process_data_root / "config"),
-    "XDG_CACHE_HOME": str(_process_data_root / "cache"),
-    "XDG_STATE_HOME": str(_process_data_root / "state"),
-    "ANDROID_USER_HOME": str(_process_data_root / "data/android-user"),
-    "ANDROID_AVD_HOME": str(_process_data_root / "data/android-user/avd"),
-})
-assert Path(os.environ["XDG_DATA_HOME"]).resolve().is_relative_to(TEST_SCRATCH_ROOT)
-assert Path(os.environ["ANDROID_USER_HOME"]).resolve().is_relative_to(TEST_SCRATCH_ROOT)
 MODULE_PATH = ROOT / "scripts/android_setup.py"
 SPEC = importlib.util.spec_from_file_location("android_setup", MODULE_PATH)
 android_setup = importlib.util.module_from_spec(SPEC)
@@ -71,6 +57,8 @@ class QuietHandler(http.server.BaseHTTPRequestHandler):
 
 class AndroidSetupTests(unittest.TestCase):
     def setUp(self):
+        TEST_SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+        self.assertTrue(TEST_SCRATCH_ROOT.is_relative_to((Path.home() / "agent-scratch").resolve()))
         self.temporary = tempfile.TemporaryDirectory(
             prefix="t3-android-tests-", dir=TEST_SCRATCH_ROOT
         )

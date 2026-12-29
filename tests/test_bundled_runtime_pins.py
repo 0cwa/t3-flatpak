@@ -13,6 +13,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/update-bundled-runtime-pins.js"
 
+PIXI_URL = "https://github.com/prefix-dev/pixi/releases"
+PIXI_ARCHIVE = "pixi-x86_64-unknown-linux-musl.tar.gz"
 NODE_INDEX_URL = "https://nodejs.org/dist/index.json"
 GIT_SUMS_URL = "https://cdn.kernel.org/pub/software/scm/git/sha256sums.asc"
 OPENSSH_NOTES_URL = "https://www.openssh.org/releasenotes.html"
@@ -32,6 +34,8 @@ class BundledRuntimePinsTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.manifest = self.root / "com.t3tools.t3code.yml"
+        self.setup = self.root / "t3code-tools-setup"
+        self.setup.write_text(f"version=v0.85.0\nsha256={sha256_hex('pixi')}\n")
         self.output = self.root / "output"
         self.calls = self.root / "calls.jsonl"
 
@@ -88,6 +92,10 @@ class BundledRuntimePinsTests(unittest.TestCase):
         node_24_22_10 = sha256_hex("node-v24.22.10")
         node_26_1 = sha256_hex("node-v26.1.0")
         return {
+            f"{PIXI_URL}/latest": {"url": f"{PIXI_URL}/tag/v0.85.0"},
+            f"{PIXI_URL}/download/v0.85.0/{PIXI_ARCHIVE}.sha256": {
+                "body": f"{sha256_hex('pixi')}  {PIXI_ARCHIVE}\n",
+            },
             NODE_INDEX_URL: {
                 "status": 200,
                 "body": json.dumps([
@@ -157,10 +165,12 @@ global.fetch = async (url) => {
   if (!entry) {
     throw new Error("Unexpected request: " + url);
   }
-  return new Response(entry.body || "", {
+  const response = new Response(entry.body || "", {
     status: entry.status || 200,
     statusText: entry.statusText || "OK",
   });
+  if (entry.url) Object.defineProperty(response, "url", { value: entry.url });
+  return response;
 };
 """)
         env = {
@@ -203,6 +213,7 @@ global.fetch = async (url) => {
                 "node": "v24.22.10",
                 "git": "2.56.10",
                 "openssh": "10.10p1",
+                "pixi": "v0.85.0",
             },
         )
         expected = self.build_manifest(
@@ -246,6 +257,7 @@ global.fetch = async (url) => {
                         "node": "v26.1.0",
                         "git": "3.0.0",
                         "openssh": "11.0p1",
+                        "pixi": "v0.85.0",
                     },
                 )
                 self.assertEqual(
@@ -288,9 +300,28 @@ global.fetch = async (url) => {
                 "node": "v24.22.10",
                 "git": "2.56.10",
                 "openssh": "10.10p1",
+                "pixi": "v0.85.0",
             },
         )
         self.assertEqual(self.manifest.read_text(), current)
+
+    def test_pixi_only_update_changes_setup_and_rejects_replaced_assets(self):
+        manifest = self.build_manifest(node_ver="v24.22.10", git_ver="2.56.10", openssh_ver="10.10p1")
+        self.manifest.write_text(manifest)
+        routes = self.default_routes()
+        routes[f"{PIXI_URL}/latest"]["url"] = f"{PIXI_URL}/tag/v0.86.0"
+        sums = f"{PIXI_URL}/download/v0.86.0/{PIXI_ARCHIVE}.sha256"
+        routes[sums] = {"body": f"{sha256_hex('new')}  {PIXI_ARCHIVE}\n"}
+        result, _, outputs = self.run_updater(routes)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(outputs["changed"], "true")
+        self.assertEqual(self.manifest.read_text(), manifest)
+        self.assertEqual(self.setup.read_text(), f"version=v0.86.0\nsha256={sha256_hex('new')}\n")
+
+        routes[sums]["body"] = f"{sha256_hex('replaced')}  {PIXI_ARCHIVE}\n"
+        result, _, _ = self.run_updater(routes)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Pixi digest changed", result.stderr)
 
     def test_rejects_missing_shasum_entry_and_invalid_openssh_digest(self):
         self.manifest.write_text(self.build_manifest())
@@ -340,6 +371,22 @@ global.fetch = async (url) => {
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("503 Service Unavailable", result.stderr)
         self.assertEqual(self.manifest.read_text(), normal_manifest)
+
+    def test_rejects_downgrades_from_stale_upstream_feeds(self):
+        cases = (
+            ("Node.js", self.build_manifest(node_ver="v24.99.0")),
+            ("Git", self.build_manifest(git_ver="2.99.0")),
+            ("OpenSSH", self.build_manifest(openssh_ver="10.99p1")),
+        )
+        for label, manifest_text in cases:
+            with self.subTest(runtime=label):
+                self.output.unlink(missing_ok=True)
+                self.calls.unlink(missing_ok=True)
+                self.manifest.write_text(manifest_text)
+                result, _, _ = self.run_updater(self.default_routes())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{label} update would downgrade version", result.stderr)
+                self.assertEqual(self.manifest.read_text(), manifest_text)
 
 
 if __name__ == "__main__":

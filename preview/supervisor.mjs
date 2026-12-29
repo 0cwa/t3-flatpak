@@ -4,7 +4,7 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 
 const [executable, ...args] = process.argv.slice(1);
-fs.mkdirSync("/tmp/run", { mode: 0o700, recursive: true });
+fs.mkdirSync(process.env.XDG_RUNTIME_DIR || "/tmp/run", { mode: 0o700, recursive: true });
 const lifetime = new net.Socket({ fd: 5, readable: true, writable: false });
 let browser;
 let stopping = false;

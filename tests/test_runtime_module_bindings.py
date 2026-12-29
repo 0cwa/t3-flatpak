@@ -176,6 +176,42 @@ class RuntimeModuleBindingTests(unittest.TestCase):
             "server": server,
         }
 
+    def test_v018_agent_pull_request_ends_is_bound_only_when_present(self):
+        resolved = self.minified_fixture(17)
+        _, generated = binding.build_instrumentation(resolved, "/copied/app.asar")
+        self.assertNotIn("AgentPullRequestEnds", generated["pr-watch-test-bindings.mjs"])
+
+        resolved = self.minified_fixture(18)
+        resolved["sources"][resolved["runtime"]] += (
+            "var AgentPullRequestEnds=class extends lc()(`t3/orchestration-v2/AgentPullRequestEnds`){};\n"
+        )
+        replacements, generated = binding.build_instrumentation(resolved, "/copied/app.asar")
+        self.assertIn("AgentPullRequestEnds: AgentPullRequestEnds", generated["pr-watch-test-bindings.mjs"])
+        self.assertIn(
+            f"export {{AgentPullRequestEnds as {binding.PREFIX}AgentPullRequestEnds}};",
+            replacements[resolved["runtime"]].decode(),
+        )
+
+        resolved = self.minified_fixture(19)
+        resolved["sources"][resolved["runtime"]] += (
+            "var AgentPullRequestEnds=class extends lc()(`t3/orchestration-v2/AgentPullRequestEnds`){};\n" * 2
+        )
+        with self.assertRaisesRegex(ValueError, "AgentPullRequestEnds; found 2"):
+            binding.build_instrumentation(resolved, "/copied/app.asar")
+
+    def test_v018_measure_html_render_binds_as_measure_html_heights(self):
+        resolved = self.minified_fixture(18)
+        server = resolved["server"]
+        source = resolved["sources"][server]
+        self.assertEqual(source.count("`headlessChrome.measureHtmlHeights`"), 1)
+        resolved["sources"][server] = source.replace(
+            "`headlessChrome.measureHtmlHeights`", "`headlessChrome.measureHtmlRender`"
+        )
+        found = binding.resolve_symbols(resolved["sources"], resolved["active_paths"])
+        self.assertEqual(found["measureHtmlHeights"], {
+            "path": server, "symbol": "d8e18", "export": binding.PREFIX + "measureHtmlHeights",
+        })
+
     def test_minified_chunks_without_section_comments_generate_portable_imports(self):
         resolved = self.minified_fixture(15)
         found = binding.resolve_symbols(resolved["sources"], resolved["active_paths"])

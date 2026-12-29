@@ -130,6 +130,13 @@ _MINIFIED_SINGLE_PATTERNS = {
         ),
         "PullRequestService.ts declaration for PullRequestService",
     ),
+    "AgentPullRequestEnds": (
+        re.compile(
+            rf"var (AgentPullRequestEnds)=class extends\s*{IDENTIFIER}\(\)"
+            rf"\((?P<q>[\"'`])t3/orchestration-v2/AgentPullRequestEnds(?P=q)\)"
+        ),
+        "AgentPullRequestEnds.ts declaration for AgentPullRequestEnds",
+    ),
     "ServerBrowserContexts": (
         re.compile(r"var (ServerBrowserContexts)=class\{"),
         "ServerBrowserContexts.ts declaration for ServerBrowserContexts",
@@ -140,11 +147,13 @@ _MINIFIED_SINGLE_PATTERNS = {
         ),
         "headlessChrome.ts declaration for captureHtmlScreenshot",
     ),
+    # v0.1.18 renamed it measureHtmlRender: heights go to an onHeight callback.
     "measureHtmlHeights": (
         re.compile(
-            rf"(?P<sym>{IDENTIFIER})={IDENTIFIER}\((?P<q>[\"'`])headlessChrome\.measureHtmlHeights(?P=q)\)"
+            rf"(?P<sym>{IDENTIFIER})={IDENTIFIER}\((?P<q>[\"'`])"
+            r"headlessChrome\.(?:measureHtmlHeights|measureHtmlRender)(?P=q)\)"
         ),
-        "headlessChrome.ts declaration for measureHtmlHeights",
+        "headlessChrome.ts declaration for measureHtmlHeights or measureHtmlRender",
     ),
     "setInputFiles": (
         re.compile(r"\b(setInputFiles)=async\("),
@@ -181,6 +190,24 @@ _MINIFIED_SINGLE_PATTERNS = {
         "AntigravityAcpSupport.ts declaration for makeAntigravityAcpRuntime",
     ),
 }
+
+
+# Services only some supported releases have. v0.1.18's PR watch reactor needs
+# AgentPullRequestEnds; older reactors do not know it.
+OPTIONAL_SYMBOLS = {
+    "AgentPullRequestEnds": ("src/orchestration-v2/AgentPullRequestEnds.ts", "AgentPullRequestEnds"),
+}
+
+
+def resolve_optional_symbols(modules, active_paths):
+    bindings = {}
+    for name, contract in OPTIONAL_SYMBOLS.items():
+        try:
+            bindings.update(resolve_symbols(modules, active_paths, {name: contract}))
+        except ValueError as error:
+            if not str(error).endswith("found 0"):
+                raise
+    return bindings
 
 
 def _find_all_syntax_matches(modules, active_paths, specs, patch):
@@ -362,6 +389,7 @@ def build_instrumentation(resolved, archive_base):
     if any(PREFIX in modules[path] for path in active):
         raise ValueError("Runtime test archive is already instrumented")
     bindings = resolve_symbols(modules, active)
+    bindings.update(resolve_optional_symbols(modules, active))
     suffixes = {}
     for binding in bindings.values():
         suffixes.setdefault(binding["path"], []).append(
@@ -432,10 +460,31 @@ def build_instrumentation(resolved, archive_base):
         mode_var = extract_one(
             rf'\((?P<mode>{IDENTIFIER})=\{{type:(?P<q>["\'`])steer_active(?P=q),targetRunId:'
         )["mode"]
+        # v0.1.18 also routes launch completions, from a flag computed before
+        # the block (``k=isLaunchCompletion(command)``); recompute it the same way.
+        launch_setup = ""
+        launch_uses = list(re.finditer(
+            rf'{re.escape(start_match["noticeKind"])}===(?P<q>["\'`])delegated_task(?P=q)\|\|'
+            rf'(?P<launch>{IDENTIFIER})\|\|{re.escape(start_match["goalNotice"])}\b',
+            policy,
+        ))
+        if len(launch_uses) > 1:
+            raise ValueError("Runtime test needs exactly one notification routing block")
+        if launch_uses:
+            launch_var = launch_uses[0]["launch"]
+            definitions = list(re.finditer(
+                rf'(?<![A-Za-z0-9_$.]){re.escape(launch_var)}=(?P<fn>isLaunchCompletion)'
+                rf'\({re.escape(command_var)}\)',
+                source[:start_match.start()],
+            ))
+            if not definitions:
+                raise ValueError("Runtime test needs the launch completion flag of the routing block")
+            launch_setup = f"const {launch_var} = {definitions[-1]['fn']}({command_var});\n"
         suffixes.setdefault(runtime, []).append(
             f"export const {policy_export} = (input) => {generator}(function* () {{\n"
             f"const {{command: {command_var}, projection: {projection_var}, providerSessions: {sessions_var}, "
             f"stopReachedRun: {stop_var}, freshContext: {fresh_var}, delegatedCompletion: {delegated_var}}} = input;\n"
+            + launch_setup +
             f"let {mode_var} = input.dispatchMode;\n"
             + policy + f"\nreturn {mode_var};\n}});\n"
         )
@@ -453,6 +502,7 @@ def build_instrumentation(resolved, archive_base):
             "OrchestratorV2", "ProjectionStoreV2", "PullRequestService", "SecureRandom",
             "provideService", "gen", "succeed", "fail", "sync",
         )},
+        **{name: name for name in OPTIONAL_SYMBOLS if name in bindings},
     }
     pr = binding_module(bindings, [*pr_fields.values(), "runPromise", "some", "none"], archive_base)
     pr += "export {runPromise};\nexport const t = {" + ", ".join(

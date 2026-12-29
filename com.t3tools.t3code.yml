@@ -43,6 +43,7 @@ finish-args:
   # on exit. Map app state dirs that ignore XDG onto persistent app storage.
   # SSH configuration and known_hosts are app-private, not host mounts.
   - --persist=.t3 # T3 Code settings, state DB, auth tokens, secrets, worktrees
+  - --persist=.agents # cross-agent global skills (~/.agents/skills)
   - --persist=.pi # Pi settings, sessions, and provider credentials
   - --persist=.gemini # Antigravity user skills and sandbox-local Google CLI state
   - --persist=.codex # Codex CLI
@@ -145,6 +146,8 @@ modules:
     sources:
       - type: archive
         url: https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz
+        mirror-urls:
+          - https://mirrors.kernel.org/gnu/make/make-4.4.1.tar.gz
         sha256: dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3
 
   - name: openssh
@@ -219,8 +222,10 @@ modules:
       - python3 patch-preview-browser.py squashfs-root/resources/app.asar
       - install -Dm644 preview/adapter.mjs preview/paths.mjs preview/supervisor.mjs -t /app/lib/t3-preview/
       - install -Dm755 preview/launch.mjs /app/lib/t3-preview/launch.mjs
+      - install -Dm644 secret/safe-storage.cjs /app/lib/t3-secret/safe-storage.cjs
+      - install -Dm755 secret/portal-secret.py /app/lib/t3-secret/portal-secret.py
       - install -d /app/tools
-      - install -Dm755 t3code-install-provider /app/bin/t3code-install-provider
+      - install -Dm755 t3code-install-provider t3code-tools-setup -t /app/bin/
       - install -Dm755 host-exec/host-exec host-exec/t3code-install-host-exec -t /app/lib/t3-host-exec/
       - ln -s ../lib/t3-host-exec/t3code-install-host-exec /app/bin/t3code-install-host-exec
       - install -Dm644 android_setup.py /app/lib/t3-android/android_setup.py
@@ -237,8 +242,13 @@ modules:
       - type: dir
         path: preview
         dest: preview
+      - type: dir
+        path: secret
+        dest: secret
       - type: file
         path: t3code-install-provider
+      - type: file
+        path: t3code-tools-setup
       - type: dir
         path: host-exec
         dest: host-exec
@@ -255,9 +265,9 @@ modules:
         path: com.t3tools.t3code.metainfo.xml
 
       - type: file
-        url: https://github.com/pingdotgg/t3code/releases/download/v0.1.15/T3-Code-x86_64.AppImage
+        url: https://github.com/pingdotgg/t3code/releases/download/v0.1.17/T3-Code-x86_64.AppImage
         dest-filename: T3-Code.AppImage
-        sha256: ae074f49116a0312f14274bbed140e36e91fd1fb4d3ff68795970fe9c27333a9
+        sha256: 95b89aa63ab319dca5c8179750d07d23b8fbc1ee0d5069101e7a40997e9269c4
         only-arches: [x86_64]
         x-checker-data:
           type: electron-updater

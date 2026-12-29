@@ -1,15 +1,25 @@
 # Flatpak permission boundary
 
-The default application must not grant access to `org.freedesktop.Flatpak`, host
-credential directories (`~/.ssh`, `~/.gnupg`), or host executable directories
-(`~/.local/bin`). Bundled binaries, app-local npm globals, provider installs,
-and optional tool extensions run in the **same app sandbox**. An extension is
-not a security isolation boundary; its binaries and libraries inherit the
-application's effective filesystem, bus, network, and user override grants.
+The default application must not grant access to `org.freedesktop.Flatpak`,
+unscoped host keyring D-Bus names (`org.freedesktop.secrets`,
+`org.kde.kwalletd*`), host credential directories (`~/.ssh`, `~/.gnupg`), or
+host executable directories (`~/.local/bin`). Bundled binaries, app-local npm
+globals, provider installs, and optional tool extensions run in the **same app
+sandbox**. An extension is not a security isolation boundary; its binaries and
+libraries inherit the application's effective filesystem, bus, network, and
+user override grants.
+
+Desktop secure storage (for the local connection catalog and saved
+environments) uses the app-scoped XDG Secret Portal
+(`org.freedesktop.portal.Secret`) via `/app/lib/t3-secret/safe-storage.cjs`
+when Electron's native synchronous `safeStorage` backend is unavailable inside
+the sandbox. The portal returns a secret scoped only to `com.t3tools.t3code`
+without exposing other host keyring entries or requiring extra `finish-args`.
 
 Keep app state persistent using Flatpak's XDG app directories, and preserve
-`--persist=.t3`, `--persist=.pi`, `--persist=.gemini`, `--persist=.codex`, `--persist=.claude`,
-`--persist=.ssh`, and `--persist=.local/bin` if the launcher and application require those paths.
+`--persist=.t3`, `--persist=.agents`, `--persist=.pi`, `--persist=.gemini`,
+`--persist=.codex`, `--persist=.claude`, `--persist=.ssh`, and `--persist=.local/bin`
+if the launcher and application require those paths.
 Allow individual projects by explicit per-directory overrides, not `home`
 or `host` defaults. Pi's `auth.json` can contain provider tokens; never
 replace `--persist=.pi` with a host `--filesystem=~/.pi` mount, including a
@@ -41,7 +51,13 @@ access to the Flatpak bus name, and known literal launcher bridge patterns.
 App-private persistence such as `--persist=.ssh` does not grant host key access.
 The check does not interpret arbitrary shell code or prove runtime isolation.
 
-Server-side interactive tabs and HTML captures use a reduced child Flatpak
+T3 can host an environment tab in its own Electron window, including when a
+second computer views the tab through the relay. These tabs use the desktop
+app's filesystem for Playwright transfers. The adapter recognizes the local
+Electron connection explicitly. An unknown browser without a staging directory
+still fails closed.
+
+Headless interactive tabs and HTML captures use a reduced child Flatpak
 sandbox. It exposes the browser installation read-only, one profile read-write,
 and (for interactive tabs) a per-browser transfer directory. Uploads copy only
 explicitly supplied paths into staging; download copies reject symlinks and
@@ -57,7 +73,12 @@ The packaging patch follows the active server import graph and requires each
 integration call site to match its supported contract exactly once. Generated
 chunk filenames and identifier suffixes may change without a manual version
 update. Missing, ambiguous, or incompatible sites stop the build before the
-archive is modified. The upstream AppImage remains checksum-verified, and all
+archive is modified. Any other Playwright loader or `--headless` flag in the
+live server graph also stops the build. The one reviewed exception is
+`@microsoft/copilot-sdk` (from v0.1.18), which starts the GitHub Copilot CLI
+with exactly `--headless --no-auto-update`; that is a CLI server mode, not a
+browser. The exception covers one such launch, in the module that defines the
+SDK's `startCLIServer`. The upstream AppImage remains checksum-verified, and all
 release and Pages publication paths run the source and installed behavior
 checks before publishing. The updater also validates a candidate before
 advancing `main` or creating its release tag.

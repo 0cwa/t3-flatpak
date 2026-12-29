@@ -15,6 +15,13 @@ function takeOption(args, name, required = true) {
   return value;
 }
 
+const EPHEMERAL_PROFILE = "/tmp/t3-ephemeral-profile";
+
+function contains(parent, filename) {
+  const relative = path.relative(parent, filename);
+  return relative === "" || (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
+}
+
 function exitCode(code, signal) {
   return code ?? 128 + (os.constants.signals[signal] ?? 1);
 }
@@ -35,16 +42,25 @@ export async function parent(
     throw new Error("Preview isolation requires CDP pipes.");
   }
   if (transfer && !path.basename(transfer).startsWith("t3-preview-transfer-")) throw new Error("Invalid transfer directory.");
-  await fsp.mkdir(profile, { recursive: true, mode: 0o700 });
   const visibleExecutable = exposedPath(executable);
-  const visibleProfile = exposedPath(profile);
-  const exposed = [path.dirname(visibleExecutable), visibleProfile, ...(transfer ? [exposedPath(transfer)] : [])];
+  const normalizedProfile = path.resolve(profile);
+  let visibleProfile;
+  let ephemeralProfile = contains("/run/flatpak", normalizedProfile);
+  if (ephemeralProfile) {
+    visibleProfile = normalizedProfile;
+  } else {
+    await fsp.mkdir(profile, { recursive: true, mode: 0o700 });
+    visibleProfile = exposedPath(profile);
+    ephemeralProfile = contains("/run/flatpak", visibleProfile);
+  }
+  const visibleTransfer = transfer ? exposedPath(transfer) : undefined;
+  if (visibleTransfer && !path.basename(visibleTransfer).startsWith("t3-preview-transfer-")) {
+    throw new Error("Invalid transfer directory.");
+  }
+  const effectiveProfile = ephemeralProfile ? EPHEMERAL_PROFILE : visibleProfile;
+  const exposed = [path.dirname(visibleExecutable), effectiveProfile, ...(visibleTransfer ? [visibleTransfer] : [])];
   for (let a = 0; a < exposed.length; a++) {
     for (let b = a + 1; b < exposed.length; b++) {
-      const contains = (parent, filename) => {
-        const relative = path.relative(parent, filename);
-        return relative === "" || (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
-      };
       if (contains(exposed[a], exposed[b]) || contains(exposed[b], exposed[a])) {
         throw new Error("Preview resource, profile and transfer directories must not overlap.");
       }
@@ -54,12 +70,12 @@ export async function parent(
     throw new Error("Unsupported preview isolation option.");
   }
   const chromeArgs = args.filter((arg) => !arg.startsWith("--t3-") && !arg.startsWith("--user-data-dir="));
-  chromeArgs.push(`--user-data-dir=${visibleProfile}`);
+  chromeArgs.push(`--user-data-dir=${effectiveProfile}`);
   const command = [
     "--sandbox", "--clear-env", "--watch-bus", "--directory=/",
     `--sandbox-expose-path-ro=${path.dirname(visibleExecutable)}`,
-    `--sandbox-expose-path=${visibleProfile}`,
-    ...(transfer ? [`--sandbox-expose-path=${exposedPath(transfer)}`] : []),
+    ...(ephemeralProfile ? [] : [`--sandbox-expose-path=${visibleProfile}`]),
+    ...(visibleTransfer ? [`--sandbox-expose-path=${visibleTransfer}`] : []),
     "--forward-fd=3", "--forward-fd=4", "--forward-fd=5",
     "/usr/bin/env", "-i", "PATH=/app/bin:/usr/bin", "HOME=/tmp/home", "LANG=C.UTF-8", "TMPDIR=/tmp",
     "XDG_CONFIG_HOME=/tmp/config", "XDG_CACHE_HOME=/tmp/cache", "XDG_DATA_HOME=/tmp/data", "XDG_RUNTIME_DIR=/tmp/run",

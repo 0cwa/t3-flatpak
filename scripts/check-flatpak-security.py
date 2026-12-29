@@ -41,6 +41,28 @@ def read_permissions(source):
     return permissions
 
 
+UNSAFE_SESSION_BUS_NAMES = (
+    "org.freedesktop.Flatpak",
+    "org.freedesktop.secrets",
+    "org.kde.kwalletd",
+    "org.kde.kwalletd5",
+    "org.kde.kwalletd6",
+)
+
+
+def includes_unsafe_session_bus_name(name):
+    if name == "*":
+        return True
+    for target in UNSAFE_SESSION_BUS_NAMES:
+        if name == target:
+            return True
+        if name.endswith(".*"):
+            prefix = name[:-2]
+            if target == prefix or target.startswith(prefix + "."):
+                return True
+    return False
+
+
 def includes_flatpak_bus_name(name):
     target = "org.freedesktop.Flatpak"
     if name in (target, "*"):
@@ -82,8 +104,8 @@ def unsafe_filesystem(value):
             break
 
     protected_paths = (
-        "~/.ssh", "~/.gnupg", "~/.pi", "~/.gemini", "~/.t3", "~/.codex", "~/.claude",
-        "~/.local/bin", "~/.config/gnupg", "xdg-config/gnupg"
+        "~/.ssh", "~/.gnupg", "~/.pi", "~/.gemini", "~/.t3", "~/.agents", "~/.codex", "~/.claude",
+        "~/.local/bin", "~/.local/share", "~/.config/gnupg", "xdg-config/gnupg", "xdg-data",
     )
     # Reject a protected directory, its children, and a parent exposing it.
     return any(
@@ -107,9 +129,25 @@ def persists(permissions, directory):
     return False
 
 
+REQUIRED_PERSISTENT_DIRS = (
+    ".t3", ".agents", ".pi", ".gemini", ".codex", ".claude", ".ssh", ".local/bin",
+)
+
+
 def check_permissions(permissions):
     errors = []
-    watched = {"--filesystem", "--talk-name", "--own-name", "--socket", "--device"}
+    persistent = set()
+    watched = {
+        "--filesystem",
+        "--talk-name",
+        "--own-name",
+        "--system-talk-name",
+        "--system-own-name",
+        "--socket",
+        "--device",
+        "--allow",
+        "--persist",
+    }
     index = 0
     while index < len(permissions):
         permission = permissions[index]
@@ -126,19 +164,27 @@ def check_permissions(permissions):
         if not value:
             errors.append(f"missing value for permission: {option}")
             continue
+        if option == "--persist":
+            persistent.add(posixpath.normpath(value))
+            continue
         unsafe = (
             (option == "--filesystem" and unsafe_filesystem(value))
-            or (option in {"--talk-name", "--own-name"} and includes_flatpak_bus_name(value))
-            or (option == "--socket" and value in {"session-bus", "system-bus"})
+            or (option in {"--talk-name", "--own-name"} and includes_unsafe_session_bus_name(value))
+            or option in {"--system-talk-name", "--system-own-name"}
+            or (option == "--socket" and value in {"session-bus", "system-bus", "ssh-auth"})
             or (option == "--device" and value not in {"dri", "kvm"})
+            or (option == "--allow" and value == "devel")
         )
         if unsafe:
             errors.append(f"unsafe default permission: {option}={value}")
+    for required in REQUIRED_PERSISTENT_DIRS:
+        if required not in persistent:
+            errors.append(f"missing required persistent directory: {required}")
     return errors
 
 
 def check_installed_permissions(permissions_path):
-    parser = configparser.ConfigParser(interpolation=None)
+    parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
     parser.optionxform = str
     try:
         content = permissions_path.read_text()
@@ -166,7 +212,7 @@ def check_installed_permissions(permissions_path):
         for entry in context.get("persistent", "").split(";")
         if entry
     }
-    for required in (".ssh", ".pi", ".gemini", ".local/bin"):
+    for required in REQUIRED_PERSISTENT_DIRS:
         if required not in persistent:
             errors.append(f"missing required persistent directory: {required}")
 
@@ -174,10 +220,19 @@ def check_installed_permissions(permissions_path):
         if grant and unsafe_filesystem(grant):
             errors.append(f"unsafe default permission: --filesystem={grant}")
 
+    features = {feature for feature in context.get("features", "").split(";") if feature}
+    if "devel" in features:
+        errors.append("unsafe default permission: --allow=devel")
+
     if parser.has_section("Session Bus Policy"):
         for name, mode in parser["Session Bus Policy"].items():
-            if includes_flatpak_bus_name(name) and mode != "none":
+            if includes_unsafe_session_bus_name(name) and mode != "none":
                 errors.append(f"unsafe session bus policy: {name}={mode}")
+
+    if parser.has_section("System Bus Policy"):
+        for name, mode in parser["System Bus Policy"].items():
+            if mode != "none":
+                errors.append(f"unsafe system bus policy: {name}={mode}")
 
     return errors
 

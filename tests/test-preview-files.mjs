@@ -9,12 +9,32 @@ import { isolatedPlaywright, saveDownload, stageUploads } from "../preview/adapt
 import { parent as launchParent } from "../preview/launch.mjs";
 import { exposedPath } from "../preview/paths.mjs";
 
+test("only local desktop connections use Playwright's native transfers", async () => {
+  const { chromium } = isolatedPlaywright({ chromium: {
+    connectOverCDP: async () => ({}),
+  } });
+  const pageFor = (browser) => ({ context: () => ({ browser: () => browser }) });
+  const desktop = pageFor(await chromium.connectOverCDP("desktop", { isLocal: true }));
+  const files = ["/project/photo.png"];
+  assert.deepEqual(await stageUploads(desktop, files), files);
+  const saved = [];
+  const download = (page) => ({ page: () => page, saveAs: async (name) => saved.push(name) });
+  await saveDownload(download(desktop), "artwork.png");
+  for (const other of [pageFor(await chromium.connectOverCDP("remote")), pageFor({})]) {
+    await assert.rejects(stageUploads(other, files), /no file-transfer directory/);
+    await assert.rejects(saveDownload(download(other), "other.png"), /no file-transfer directory/);
+  }
+  assert.deepEqual(saved, ["artwork.png"]);
+});
+
 test("transfers preserve authorized content and refuse browser-controlled read paths", async () => {
   const scratch = path.join(os.homedir(), "agent-scratch/t3-flatpak/preview-unit-tests");
   await fs.mkdir(scratch, { recursive: true });
   const root = await fs.mkdtemp(path.join(scratch, "files-"));
-  const previous = process.env.TMPDIR;
+  const previousTmpdir = process.env.TMPDIR;
+  const previousXdgCache = process.env.XDG_CACHE_HOME;
   process.env.TMPDIR = root;
+  process.env.XDG_CACHE_HOME = path.join(root, "cache");
   const context = new EventEmitter();
   const page = new EventEmitter();
   page.context = () => context;
@@ -76,8 +96,10 @@ test("transfers preserve authorized content and refuse browser-controlled read p
     await fs.mkdir(artifact);
     await assert.rejects(saveDownload(download(artifact), path.join(root, "directory-download")), /regular file/);
   } finally {
-    if (previous === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = previous;
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+    if (previousXdgCache === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = previousXdgCache;
     context.emit("close");
     page.emit("close");
     await fs.rm(root, { recursive: true, force: true });

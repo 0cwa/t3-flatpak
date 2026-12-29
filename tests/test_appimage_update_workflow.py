@@ -295,8 +295,13 @@ class AppImageUpdateWorkflowTests(unittest.TestCase):
         }
 
     def git(self, *args):
+        env = {
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": str(self.root / "gitconfig"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
         return subprocess.run(
-            ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+            ["git", *args], cwd=self.repo, env=env, check=True, capture_output=True, text=True
         ).stdout
 
     def run_script(self, script, succeeds=True):
@@ -576,6 +581,7 @@ class AppImageUpdateWorkflowTests(unittest.TestCase):
         runtime_source = "\n".join([
             "function evaluatePullRequestWatch() {}",
             "const makeDeviceHubOperations = () => {};",
+            f'var deviceToolVersions = {{"agent-device": "0.22.0", "expo-device-hub": "{patch.REVIEWED_EXPO_DEVICE_HUB_VERSION}"}};',
             "const noticeKind = command.notification?.source.kind;",
             "const SCREENSHOT_TIMEOUT = seconds$8(20);",
             patch.PR_WATCH_GOAL_BEFORE,
@@ -586,12 +592,48 @@ class AppImageUpdateWorkflowTests(unittest.TestCase):
             'hubJson(request, HubActionResult, "shutdown", ANDROID_SHUTDOWN_TIMEOUT).pipe(catch_((cause) => emulatorExited(cause)))',
             json.dumps(patch.ANDROID_MISSING_SDK_BEFORE_013),
         ])
+        desktop_main_source = (
+            'app.setDesktopName("com.t3tools.T3Code.desktop");\n'
+            'function nudgePaint(webContents) {\n'
+            '\t\tconst inFlight = nativeCaptures.get(webContents) ?? 0;\n'
+            '\t\tif (inFlight < PAINT_NUDGE_IN_FLIGHT) { webContents.capturePage(); }\n'
+            '}\n'
+            'const make$47 = gen(function* () {\n'
+            '\tconst platform = yield* Platform;\n'
+            '\treturn ElectronSafeStorage.of({\n'
+            '\t\tisEncryptionAvailable: try_({\n'
+            '\t\t\ttry: () => electron.safeStorage.isEncryptionAvailable(),\n'
+            '\t\t\tcatch: (cause) => new ElectronSafeStorageAvailabilityError({ cause })\n'
+            '\t\t}),\n'
+            '\t\tencryptString: fn("ElectronSafeStorage.encryptString")(function(value) {\n'
+            '\t\t\treturn try_({\n'
+            '\t\t\t\ttry: () => electron.safeStorage.encryptString(value),\n'
+            '\t\t\t\tcatch: (cause) => new ElectronSafeStorageEncryptError({ cause })\n'
+            '\t\t\t});\n'
+            '\t\t}),\n'
+            '\t\tdecryptString: fn("ElectronSafeStorage.decryptString")(function(value) {\n'
+            '\t\t\treturn try_({\n'
+            '\t\t\t\ttry: () => electron.safeStorage.decryptString(Buffer.from(value)),\n'
+            '\t\t\t\tcatch: (cause) => new ElectronSafeStorageDecryptError({ cause })\n'
+            '\t\t\t});\n'
+            '\t\t}),\n'
+            '\t\tselectedStorageBackend: sync(() => {\n'
+            '\t\t\tif (platform !== "linux") return none$2();\n'
+            '\t\t\ttry {\n'
+            '\t\t\t\treturn fromNullishOr(electron.safeStorage.getSelectedStorageBackend());\n'
+            '\t\t\t} catch {\n'
+            '\t\t\t\treturn none$2();\n'
+            '\t\t\t}\n'
+            '\t\t})\n'
+            '\t});\n'
+            '});\n'
+        )
         modules = {
             patch.ENTRYPOINT: 'await import("./cli.mjs");',
             patch.MODULE_ROOT + "cli.mjs": 'export { runServer } from "./server.mjs";',
             patch.MODULE_ROOT + "server.mjs": server_source,
             patch.MODULE_ROOT + "runtime.mjs": runtime_source,
-            "apps/desktop/main.cjs": 'app.setDesktopName("com.t3tools.T3Code.desktop");\n',
+            patch.DESKTOP_MAIN: desktop_main_source,
         }
         header = {"files": {}}
         payload = bytearray()
@@ -827,7 +869,8 @@ class PublicationGateTests(unittest.TestCase):
         self.assertEqual(calls[0][:3], ["python3", "-m", "venv"])
         self.assertEqual(calls[1][:4], ["python3", "-m", "pip", "install"])
         self.assertIn(["python3", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], calls)
-        self.assertIn(["node", "--test", "tests/test-preview-files.mjs"], calls)
+        self.assertIn(["node", "--test", "tests/test-*.mjs"], calls)
+        self.assertIn(["python3", "-m", "py_compile", "scripts/*.py", "secret/*.py", "tests/*.py"], calls)
         self.assertIn(["python3", "scripts/check-flatpak-security.py"], calls)
         self.assertIn(["python3", "scripts/check-pages-artifact-contract.py"], calls)
 

@@ -26,8 +26,7 @@ def require(text: str, fragments: tuple[str, ...], context: str) -> None:
             raise AssertionError(f"{context}: missing {fragment!r}")
 
 
-def main() -> None:
-    source = WORKFLOW.read_text(encoding="utf-8")
+def check_workflow(source: str) -> None:
     architectures = re.findall(r"^          - arch: (\S+)\s*$", source, re.MULTILINE)
     assert architectures == ["x86_64"], f"Update this contract for: {architectures}"
 
@@ -67,8 +66,13 @@ def main() -> None:
         'test "$(ostree rev-parse --repo="$source_repo" "$expected_ref")" = "$validated_commit"',
         'test "$(ostree rev-parse --repo=site/repo "$expected_ref")" = "$validated_commit"',
     ), "consumer")
-    assert consumer.index('= "$validated_commit"') < consumer.index("flatpak build-sign"), (
-        "The signer must verify the tested commit before signing"
+    sign_index = consumer.index("flatpak build-sign")
+    commit_checks = [
+        match.start()
+        for match in re.finditer(re.escape('= "$validated_commit"'), consumer)
+    ]
+    assert commit_checks and all(pos < sign_index for pos in commit_checks), (
+        "The signer must verify every tested commit assertion before signing"
     )
     gate = step(source, "Check installed repository bundle")
     require(gate, (
@@ -76,6 +80,10 @@ def main() -> None:
         'bash tests/check-publication.sh installed "$bundle"',
     ), "installed gate")
     assert source.index(gate) < source.index(step(source, "Archive validated architecture repository"))
+
+
+def main() -> None:
+    check_workflow(WORKFLOW.read_text(encoding="utf-8"))
     print("Pages x86_64 validated commit / artifact handoff contract: OK")
 
 

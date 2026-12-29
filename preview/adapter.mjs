@@ -7,20 +7,40 @@ import { pipeline } from "node:stream/promises";
 import { exposedPath } from "./paths.mjs";
 
 const transfers = new WeakMap();
+const desktopBrowsers = new WeakSet();
 const wrappers = new WeakMap();
 const remove = (directory) => fsp.rm(directory, { recursive: true, force: true });
+
+async function createTransferDirectory() {
+  const cacheHome = process.env.XDG_CACHE_HOME;
+  if (cacheHome && path.isAbsolute(cacheHome)) {
+    const base = path.join(cacheHome, "t3-preview-transfer");
+    await fsp.mkdir(base, { recursive: true, mode: 0o700 });
+    return fsp.mkdtemp(path.join(base, "t3-preview-transfer-"));
+  }
+  return fsp.mkdtemp(path.join(os.tmpdir(), "t3-preview-transfer-"));
+}
 
 export function isolatedPlaywright(playwright) {
   let chromium = wrappers.get(playwright.chromium);
   if (!chromium) {
     chromium = new Proxy(playwright.chromium, {
       get(target, property) {
+        // T3 connects to Electron's own webview over local CDP. It shares
+        // the app's filesystem and never launched through the child sandbox.
+        if (property === "connectOverCDP") {
+          return async (...args) => {
+            const browser = await target.connectOverCDP(...args);
+            if (args[1]?.isLocal === true) desktopBrowsers.add(browser);
+            return browser;
+          };
+        }
         if (property !== "launch" && property !== "launchPersistentContext") {
           const value = Reflect.get(target, property);
           return typeof value === "function" ? value.bind(target) : value;
         }
         return async (...args) => {
-          const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "t3-preview-transfer-"));
+          const directory = await createTransferDirectory();
           const exposed = exposedPath(directory);
           const options = args[property === "launch" ? 0 : 1] ?? {};
           args[property === "launch" ? 0 : 1] = {
@@ -47,7 +67,10 @@ export function isolatedPlaywright(playwright) {
 
 function transferDirectory(page) {
   const context = page.context();
-  const directory = transfers.get(context) ?? transfers.get(context.browser());
+  if (transfers.has(context)) return transfers.get(context);
+  const browser = context.browser();
+  if (desktopBrowsers.has(browser)) return null;
+  const directory = transfers.get(browser);
   if (!directory) throw new Error("The isolated browser has no file-transfer directory.");
   return directory;
 }
@@ -78,6 +101,7 @@ async function copyUpload(source, directory, name, ancestors = new Set()) {
 
 export async function stageUploads(page, paths) {
   const root = transferDirectory(page);
+  if (root === null) return [...paths];
   const staged = [];
   for (const filename of paths) {
     const source = await fsp.realpath(filename);
@@ -103,6 +127,7 @@ export async function stageUploads(page, paths) {
 
 export async function saveDownload(download, destination) {
   const root = transferDirectory(download.page());
+  if (root === null) return download.saveAs(destination);
   const source = await download.path();
   if (!source || path.dirname(source) !== root) throw new Error("Download escaped its staging directory.");
   const directory = await fsp.open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);

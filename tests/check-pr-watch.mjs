@@ -35,8 +35,12 @@ await runPromise(t.gen(function* () {
     body: "Review completed", createdAt: new Date(Date.parse(now) + 1).toISOString(),
     editedAt: null, path: null, reviewState: null, url: null };
   const pullRequests = {
-    watchFingerprint: () => t.succeed({ status, remarks: hasComment ? "new-comment" : "unchanged" }),
+    // Like GitHub, the fingerprint changes when any check does, required or not.
+    watchFingerprint: () => t.succeed({ status: [status, ...optionalChecks.map(check => check.status)].join(" "), remarks: hasComment ? "new-comment" : "unchanged" }),
     invalidate: () => t.succeed(undefined),
+    // T3 0.1.17 wraps each sweep and asks whether the host has a separate checks poll.
+    withSharedProjectReads: effect => effect,
+    pollsChecks: () => false,
     detail: () => detailFails ? t.fail(new Error("Check endpoint unavailable")) : t.succeed({
       state: "open", headSha: "abc123", baseBranch: "main", mergeability: "mergeable",
       viewer: "viewer", author: { login: "author" }, capabilities: { checksAlwaysReport: true },
@@ -52,6 +56,8 @@ await runPromise(t.gen(function* () {
     t.provideService(t.OrchestratorV2, engine), t.provideService(t.ProjectionStoreV2, projections),
     t.provideService(t.PullRequestService, pullRequests),
     t.provideService(t.SecureRandom, { uuidV4: () => t.succeed(`test-${++uuid}`) }),
+    // From v0.1.18 the reactor reads merge and close commands agents ran.
+    ...(t.AgentPullRequestEnds ? [t.provideService(t.AgentPullRequestEnds, { byThread: new Map() })] : []),
   );
   let reactor = yield* make();
   yield* reactor.sweep;
@@ -125,6 +131,90 @@ await runPromise(t.gen(function* () {
   reactor = yield* make();
   yield* reactor.sweep;
   assert.equal(wakes.length, 2, "Completion is reported once across restart");
+
+  // Jobs behind `needs:` appear only once an earlier job has finished.
+  const optional = (name, checkStatus) => ({ name, status: checkStatus, required: false, url: null });
+  for (const gap of [false, true]) {
+    watch = initialWatch();
+    wakes.length = 0;
+    optionalChecks = [optional("Debug APK", "pending")];
+    reactor = yield* make();
+    yield* reactor.sweep;
+    assert.equal(wakes.length, 1);
+    optionalChecks = [optional("Debug APK", "success")];
+    if (gap) {
+      yield* reactor.sweep;
+      assert.equal(wakes.length, 2, "Everything listed so far has finished");
+    }
+    const before = wakes.length;
+    optionalChecks.push(optional("Emulator UI", "pending"));
+    yield* reactor.sweep;
+    assert.equal(wakes.length, before, "A pending late job must not be reported as finished");
+    optionalChecks[1].status = "success";
+    yield* reactor.sweep;
+    assert.equal(wakes.length, before + 1, "A late job must wake when it finishes");
+    assert.match(wakes[before].text, /Emulator UI: success/);
+    yield* reactor.sweep;
+    assert.equal(wakes.length, before + 1, "A late job is reported once");
+  }
+
+  const replay = function* (steps, overrides = {}) {
+    watch = { ...initialWatch(), ...overrides };
+    wakes.length = 0;
+    const counts = [];
+    for (const [required, ...optionals] of steps) {
+      status = required;
+      optionalChecks = optionals;
+      reactor = yield* make();
+      yield* reactor.sweep;
+      counts.push(wakes.length);
+    }
+    return counts;
+  };
+  // From v0.1.18 an approval hold defers the remaining-checks wake.
+  if (t.AgentPullRequestEnds) {
+    const run = "https://github.com/test/repo/actions/runs/2";
+    const workflow = { name: "Release", status: "action-required", url: run,
+      description: "A maintainer must approve this workflow before it can run." };
+    const job = { ...optional("Deploy", "action-required"), url: `${run}/job/3` };
+    const cleared = { ...job, status: "success" };
+    // A pending Actions job or a missing URL would keep the workflow hold open.
+    const pending = { ...optional("Lint", "pending"), url: "https://ci.example.com/lint" };
+    const done = { ...pending, status: "success" };
+    for (const held of [job, workflow]) {
+      for (const lintFinishesFirst of [true, false]) {
+        assert.deepEqual(yield* replay([
+          ["success"],
+          ["success", held],
+          ["success", held, pending],
+          lintFinishesFirst ? ["success", held, done] : ["success", cleared, pending],
+          ["success", cleared, done],
+          ["success", cleared, done],
+        ]), [1, 2, 2, 2, 3, 3], `Wait for ${held.name} approval and Lint, then wake once`);
+        assert.match(wakes[2].text, /Remaining checks finished/);
+        assert.match(wakes[2].text, /Lint: success/);
+      }
+    }
+    for (const gate of ["pending", "failure"]) {
+      yield* replay([["success"], ["success", workflow], [gate, workflow, pending]]);
+      assert(!watch.owedChecks.includes("Lint"), `Do not track Lint while build is ${gate}`);
+    }
+  }
+  assert.deepEqual(yield* replay([
+    ["success", optional("Lint", "pending")],
+    ["failure", optional("Lint", "pending")],
+    ["failure", optional("Lint", "success")],
+    ["failure", optional("Lint", "success")],
+  ]), [1, 2, 3, 3], "A finished failure is reported once");
+  assert.deepEqual(yield* replay([
+    ["success", optional("Lint", "pending"), optional("Removed", "pending")],
+    ["success", optional("Lint", "pending")],
+    ["success", optional("Lint", "success")],
+  ]), [1, 1, 2], "A check that disappears must not block completion");
+  assert.deepEqual(yield* replay([
+    ["pending", { ...optional("More checks", "pending"), placeholder: true }],
+    ["success"],
+  ], { awaitingBaseline: "all" }), [0, 1], "Checks passing during the first full read must wake");
 
 }));
 const queued = { type: "queue_after_active" };

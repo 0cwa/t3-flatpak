@@ -20,14 +20,19 @@ patch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(patch)
 archive = Path(sys.argv[1])
 resolved = patch.resolve_archive(archive)
-runtime_path = resolved["runtime"]
-runtime = resolved["sources"][runtime_path]
+# From v0.1.18 the PR watch evaluation is a separate chunk from the runtime.
+sources = dict(resolved["sources"])
 if os.environ.get("T3_PR_WATCH_APPLY_COMPLETION") == "1":
-    runtime = patch.patch_pr_watch_completion(runtime)
+    sources[resolved["pr_watch"]] = patch.patch_pr_watch_completion(sources[resolved["pr_watch"]])
 if os.environ.get("T3_PR_WATCH_APPLY_PATCH") == "1":
-    runtime = patch.patch_pr_watch_delivery(runtime)
-if runtime != resolved["sources"][runtime_path]:
-    patch.rewrite_archive(archive, {runtime_path: runtime.encode()})
+    sources[resolved["runtime"]] = patch.patch_pr_watch_delivery(sources[resolved["runtime"]])
+changed = {
+    path: sources[path].encode()
+    for path in {resolved["runtime"], resolved["pr_watch"]}
+    if sources[path] != resolved["sources"][path]
+}
+if changed:
+    patch.rewrite_archive(archive, changed)
 # The compiled behavioral check below verifies retryable comment failures,
 # required-check delivery, goal limits, and completion wakeups.
 PY
