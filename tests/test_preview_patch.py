@@ -275,7 +275,8 @@ class PreviewPatchTests(unittest.TestCase):
             self.assertNotIn(".saveAs(", updated[server])
             self.assertIn("remaining-checks-finished", updated[pr_watch])
             self.assertIn("(f.includes(e.name)||ee&&e.status===\"pending\")", updated[pr_watch])
-            # The v0.1.18 wake also waits while a known approval hold is open.
+            # Keep late jobs during a hold, but defer the wake until approval.
+            self.assertIn("if(f=!r&&n.length>0&&m.length>0?[...new Set([...f,...o])]:o,", updated[pr_watch])
             self.assertIn("else if(ee&&o.length>0&&m.length===0&&!y.some(", updated[pr_watch])
             self.assertIn("pullRequest!==void 0", updated[runtime])
             self.assertIn(PATCH.ANDROID_MISSING_SDK_AFTER, updated[runtime])

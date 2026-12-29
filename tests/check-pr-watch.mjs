@@ -171,6 +171,25 @@ await runPromise(t.gen(function* () {
     }
     return counts;
   };
+  // From v0.1.18 an approval hold defers the remaining-checks wake.
+  if (t.AgentPullRequestEnds) {
+    const deploy = status => ({ ...optional("Deploy", status),
+      url: "https://github.com/test/repo/actions/runs/2/job/3" });
+    const held = deploy("action-required"), cleared = deploy("success");
+    const pending = optional("Lint", "pending"), done = optional("Lint", "success");
+    for (const lintFinishesFirst of [true, false]) {
+      assert.deepEqual(yield* replay([
+        ["success"],
+        ["success", held],
+        ["success", held, pending],
+        lintFinishesFirst ? ["success", held, done] : ["success", cleared, pending],
+        ["success", cleared, done],
+        ["success", cleared, done],
+      ]), [1, 2, 2, 2, 3, 3], "Wait for both approval and the late job, then wake once");
+      assert.match(wakes[2].text, /Remaining checks finished/);
+      assert.match(wakes[2].text, /Lint: success/);
+    }
+  }
   assert.deepEqual(yield* replay([
     ["success", optional("Lint", "pending")],
     ["failure", optional("Lint", "pending")],

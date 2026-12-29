@@ -439,6 +439,11 @@ MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
             f'{match["owedChecks"]}.includes({match["c1"]}.name))',
             f'({match["owedChecks"]}.includes({match["c1"]}.name)||{match["passedNow"]}&&{match["c1"]}.status==="pending"))',
         ).replace(
+            # Keep previously owed names and late arrivals throughout an approval hold.
+            f'?{match["owedChecks"]}:{match["owed"]},',
+            f'?[...new Set([...{match["owedChecks"]},...{match["owed"]}])]:{match["owed"]},',
+            1 if match["keepOwed"] else 0,
+        ).replace(
             match["finished"],
             f'else if({match["passedNow"]}&&{match["owed"]}.length>0&&'
             # Like upstream's own settled wake, wait while a known hold is open.
