@@ -498,6 +498,27 @@ that app directory:
 | `$XDG_DATA_HOME/t3code/pixi`, `$XDG_CACHE_HOME/pixi` | `~/.var/app/com.t3tools.t3code/{data/t3code/pixi,cache/pixi}` | Optional Pixi binary, environments, and download cache | `t3code-tools-setup` and launcher (`PIXI_HOME`, `PIXI_CACHE_DIR`) |
 | `$XDG_DATA_HOME/claude/versions` | `~/.var/app/com.t3tools.t3code/data/claude/versions` | Native Claude Code installer versions | Anthropic's native installer |
 | `$XDG_CACHE_HOME/t3-preview-transfer` | `~/.var/app/com.t3tools.t3code/cache/t3-preview-transfer` | Temporary per-browser preview upload/download staging (removed on close) | `preview/adapter.mjs` |
+| `$TMPDIR` (default) | `~/.var/app/com.t3tools.t3code/cache/tmp/t3code/session.*` | Private agent scratch, removed after the session ends | `startt3code` |
+
+Agent temporary files use the app cache, normally backed by disk, rather than
+the small shared `/run/user/$UID` tmpfs. Each launch gets a mode `700`
+directory. Inside Flatpak, the launcher uses the short path
+`/var/tmp/t3code/session.*` to leave room for Unix socket names. A nonempty
+`TMPDIR` override is honored: create a writable directory
+visible inside the sandbox, then set it with `flatpak override --user
+--env=TMPDIR=/your/directory com.t3tools.t3code`. Paths are resolved to remove
+symlinked parents for Codex compatibility. The launcher never changes the
+permissions or removes contents of an override directory. Invalid overrides
+stop startup with an error instead of silently choosing another location.
+
+The launcher removes only its own scratch directory. If agents or servers
+outlive the launcher, cleanup waits for them to exit the sandbox. Forced
+termination, a crash of the launcher, or power loss can leave `session.*`
+directories behind. After stopping T3 Code and its agents, inspect and remove
+unneeded leftovers in `~/.var/app/com.t3tools.t3code/cache/tmp/t3code` on the
+host. Old scratch in `/run/user/$UID` is not migrated or deleted automatically.
+Cache on a custom tmpfs still uses memory, and disk space or quotas can still
+run out. Programs that ignore `TMPDIR` are unaffected.
 
 The app-specific state is separate from the host's `~/.t3`, `~/.agents`, `~/.pi`,
 `~/.codex`, `~/.claude`, `~/.gemini`, `~/.ssh`, and `~/.gitconfig`. Host credential and tool
