@@ -419,7 +419,7 @@ PR_WATCH_COMPLETION_REPLACEMENTS = (
 MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
     (
         re.compile(
-            rf'(?P<gateFailed>{IDENTIFIER})={IDENTIFIER}\.some\((?P<isFailed>{IDENTIFIER})\),'
+            rf'(?P<gateFailed>{IDENTIFIER})=(?P<gate>{IDENTIFIER})\.some\((?P<isFailed>{IDENTIFIER})\),'
             rf'(?P<newGate>{IDENTIFIER})={IDENTIFIER}\.some\((?P<c0>{IDENTIFIER})=>!(?P<known>{IDENTIFIER})\.includes\((?P=c0)\)\),'
             rf'(?P<owed>{IDENTIFIER})=!(?P=gateFailed)&&(?P=known)\.length>0\?'
             rf'(?P<checks>{IDENTIFIER})\.filter\((?P<c1>{IDENTIFIER})=>(?P=c1)\.required!==!0&&'
@@ -437,7 +437,17 @@ MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
         ),
         lambda match: match[0].replace(
             f'{match["owedChecks"]}.includes({match["c1"]}.name))',
-            f'({match["owedChecks"]}.includes({match["c1"]}.name)||{match["passedNow"]}&&{match["c1"]}.status==="pending"))',
+            f'({match["owedChecks"]}.includes({match["c1"]}.name)||'
+            # A workflow hold can mask a passed gate. The outer guard excludes failures.
+            + (f'({match["passedNow"]}||{match["awaiting"]}.length>0&&'
+               f'{match["gate"]}.every(__gate=>__gate.status!=="pending"))'
+               if match["keepOwed"] else match["passedNow"])
+            + f'&&{match["c1"]}.status==="pending"))',
+        ).replace(
+            # Keep previously owed names and late arrivals throughout an approval hold.
+            f'?{match["owedChecks"]}:{match["owed"]},',
+            f'?[...new Set([...{match["owedChecks"]},...{match["owed"]}])]:{match["owed"]},',
+            1 if match["keepOwed"] else 0,
         ).replace(
             match["finished"],
             f'else if({match["passedNow"]}&&{match["owed"]}.length>0&&'
