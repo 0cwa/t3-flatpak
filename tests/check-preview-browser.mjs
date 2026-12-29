@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import http from "node:http";
@@ -10,13 +11,19 @@ import { saveDownload, stageUploads } from "/app/lib/t3-preview/adapter.mjs";
 const [root, executable] = process.argv.slice(2);
 assert(root && executable);
 const results = {};
-const previewStarted = performance.now();
-let previewStage = "fixture startup";
+let currentStage = "fixture startup";
+let stageStarted = performance.now();
 function stage(label) {
-  previewStage = label;
-  console.error(`Preview stage +${Math.round(performance.now() - previewStarted)}ms: ${label}`);
+  const now = performance.now();
+  console.error(`Preview stage ${currentStage} took ${Math.round(now - stageStarted)} ms`);
+  currentStage = label;
+  stageStarted = now;
 }
-const watchdog = setTimeout(() => { console.error(`Preview regression timed out during: ${previewStage}`); process.exit(1); }, 90_000);
+const watchdog = setTimeout(() => {
+  // process.exit() can discard buffered stderr when CI captures it through a pipe.
+  writeSync(2, `Preview regression timed out during ${currentStage} after ${Math.round(performance.now() - stageStarted)} ms in this stage\n`);
+  process.exit(1);
+}, 90_000);
 const home = process.env.HOME;
 let contexts;
 const markerPaths = [".t3/userdata/secrets", ".pi/agent", ".gemini", ".codex", ".claude", ".ssh", ".var/app/com.t3tools.t3code/data", ".var/app/com.t3tools.t3code/config", ".var/app/com.t3tools.t3code/cache"]
@@ -43,6 +50,7 @@ function manager() {
 }
 
 async function nativeProbe(mode, signal) {
+  stage(signal ? `native shutdown (${signal})` : "native probe");
   const resources = path.join(root, `native-${mode}-${signal ?? "normal"}`);
   const profile = path.join(root, `native-profile-${mode}-${signal ?? "normal"}`);
   await fs.mkdir(resources, { recursive: true });
@@ -111,9 +119,7 @@ try {
   stage("start fixture server");
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  stage("native probe");
   results.native = await nativeProbe("read");
-  stage("native shutdown probes");
   results.shutdown = { term: await nativeProbe("lifecycle", "SIGTERM"), kill: await nativeProbe("lifecycle", "SIGKILL") };
   contexts = manager();
   stage("persistent browser");
@@ -153,8 +159,9 @@ try {
   const downloaded = page.waitForEvent("download");
   await page.evaluate((url) => { const a = document.createElement("a"); a.href = url; a.click(); }, origin + "/download");
   const destination = path.join(root, "saved-download");
+  const download = await downloaded;
   stage("save downloaded file");
-  await saveDownload(await downloaded, destination);
+  await saveDownload(download, destination);
   assert.equal(await fs.readFile(destination, "utf8"), "disposable download");
   stage("first browser teardown");
   await contexts.close();
@@ -165,8 +172,8 @@ try {
   await restored.goto(origin);
   assert.equal(await restored.evaluate(() => localStorage.getItem("persist")), "yes");
   assert.equal(await restored.evaluate(() => document.cookie), "persist=yes");
+  stage("restarted browser teardown");
   await contexts.close();
-  stage("browser restart finished");
   contexts = undefined;
   results.interactive = { rendering: true, screenshot: true, isolatedContext: true, persistence: true, upload: true, directoryUpload: true, chooserUpload: true, download: true, privilegedFileReadsDenied: markerPaths.length };
 
@@ -197,6 +204,7 @@ try {
   results.failClosed = true;
   results.passed = true;
 } catch (error) {
+  results.failedStage = currentStage;
   results.error = error.stack;
   process.exitCode = 1;
 } finally {
