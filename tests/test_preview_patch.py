@@ -274,7 +274,10 @@ class PreviewPatchTests(unittest.TestCase):
             self.assertIn("__t3PreviewSaveDownload(t,a)", updated[server])
             self.assertNotIn(".saveAs(", updated[server])
             self.assertIn("remaining-checks-finished", updated[pr_watch])
-            self.assertIn("(f.includes(e.name)||ee&&e.status===\"pending\")", updated[pr_watch])
+            self.assertIn(
+                '(f.includes(e.name)||(ee||m.length>0&&E.every(__gate=>__gate.status!=="pending"))&&e.status==="pending")',
+                updated[pr_watch],
+            )
             # Keep late jobs during a hold, but defer the wake until approval.
             self.assertIn("if(f=!r&&n.length>0&&m.length>0?[...new Set([...f,...o])]:o,", updated[pr_watch])
             self.assertIn("else if(ee&&o.length>0&&m.length===0&&!y.some(", updated[pr_watch])
@@ -306,6 +309,7 @@ class PreviewPatchTests(unittest.TestCase):
 
     def test_v015_pr_watch_wake_is_unchanged_by_v018_hold_guard(self):
         patched = PATCH.patch_pr_watch_completion(V015_PR_WATCH)
+        self.assertIn('(f.includes(e.name)||ee&&e.status==="pending")', patched)
         self.assertIn("else if(ee&&o.length>0&&!y.some(", patched)
 
     def test_v018_copilot_cli_is_the_only_exempt_headless_flag(self):
