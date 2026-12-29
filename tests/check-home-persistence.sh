@@ -89,7 +89,8 @@ flatpak run --user --command=bash "$app" -ec '
     test -w "$TMPDIR"
     test ! -L "$TMPDIR"
     test "$TMPDIR" = "$(realpath -- "$TMPDIR")"
-    test "$(dirname -- "$TMPDIR")" = "$(realpath -- "$XDG_CACHE_HOME/t3code/tmp")"
+    test "$(dirname -- "$TMPDIR")" = /var/tmp/t3code
+    test /var/tmp/t3code -ef "$XDG_CACHE_HOME/tmp/t3code"
     test "$(stat -c "%a" "$TMPDIR")" = 700
     test "$(stat -c "%u" "$TMPDIR")" = "$(id -u)"
     printf "Default temporary storage: %s (%s)\n" "$TMPDIR" "$(stat -f -c %T "$TMPDIR")"
@@ -166,7 +167,7 @@ test -f "$app_root/data/npm-global/$fixture_id/marker.txt"
 test -f "$app_root/cache/npm/$fixture_id/marker.txt"
 temp_session=$(cat "$app_root/cache/npm/$fixture_id/temp-session")
 [[ "$temp_session" =~ ^session\.[A-Za-z0-9]{10}$ ]]
-test ! -e "$app_root/cache/t3code/tmp/$temp_session"
+test ! -e "$app_root/cache/tmp/t3code/$temp_session"
 test ! -e "$HOME/.cache/npm/$fixture_id"
 grep -Fqx "histfile-marker-$fixture_name" "$app_root/.local/state/bash/history"
 test -f "$app_root/config/git/config"

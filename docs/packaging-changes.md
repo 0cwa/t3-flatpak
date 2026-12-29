@@ -41,8 +41,10 @@ browser-isolation boundaries, see [`flatpak-security.md`](flatpak-security.md).
 
 - Honors a nonempty `TMPDIR` override, requiring an existing writable,
   searchable directory. Otherwise creates a mode `700` per-launch directory
-  under `$XDG_CACHE_HOME/t3code/tmp` (falling back to the app's host-backed
-  `~/.var/app/$FLATPAK_ID/cache`, never the ephemeral `$HOME/.cache`). Resolves
+  under `$XDG_CACHE_HOME/tmp/t3code` (falling back to the app's host-backed
+  `~/.var/app/$FLATPAK_ID/cache`, never the ephemeral `$HOME/.cache`). Uses
+  `/var/tmp` when Flatpak mounts the same cache directory there, keeping
+  Unix socket paths short even with long home directory names. Resolves
   symlinked parents in both cases for Codex's `--output-last-message` (#48).
   An exit trap removes only the directory this launcher created, preserving
   overrides and other sessions. Uncatchable termination can leave leftovers;

@@ -29,7 +29,7 @@ state, then all tool-extension, provider, browser, Android, and PR-watch checks.
 It must run under the disposable-account requirement above.
 
 The home-persistence check also inspects the installed launcher's default
-temporary directory: physical app-cache path, owner, mode `700`, and removal
+temporary directory: short app-cache mount path, owner, mode `700`, and removal
 after the launcher shell exits. A `flatpak run --env=TMPDIR=...` fixture checks
 that overrides retain their contents and permissions and that symlinked
 parents are resolved for Codex (#48). It confirms the sandbox's `/var/tmp`

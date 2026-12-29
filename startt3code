@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 
 # Agent scratchpads can be large: keep them off the shared runtime tmpfs.
-# Like Flatpak's /var/tmp, the app cache persists on the host. Give each run
-# its own private directory and delete only that directory when it exits.
+# Give each launch a private directory in the persistent app cache.
 if [[ -n "${TMPDIR:-}" ]]; then
     if ! temp_dir=$(realpath -e -- "$TMPDIR") ||
         [[ ! -d "$temp_dir" || ! -w "$temp_dir" || ! -x "$temp_dir" ]]; then
@@ -10,7 +9,12 @@ if [[ -n "${TMPDIR:-}" ]]; then
         exit 1
     fi
 else
-    temp_root="${XDG_CACHE_HOME:-$HOME/.var/app/${FLATPAK_ID:-com.t3tools.t3code}/cache}/t3code/tmp"
+    temp_root="${XDG_CACHE_HOME:-$HOME/.var/app/${FLATPAK_ID:-com.t3tools.t3code}/cache}/tmp"
+    # Use Flatpak's short bind mount to leave room for Unix socket names.
+    if [[ /var/tmp -ef "$temp_root" ]]; then
+        temp_root=/var/tmp
+    fi
+    temp_root+=/t3code
     if ! (umask 077; mkdir -p -- "$temp_root") ||
         ! temp_root=$(realpath -e -- "$temp_root") ||
         ! temp_dir=$(umask 077; mktemp -d -- "$temp_root/session.XXXXXXXXXX"); then

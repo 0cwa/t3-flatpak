@@ -72,7 +72,7 @@ pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps({
         )
         info = self.captured(result)
         path = Path(info["path"])
-        self.assertEqual(path.parent, physical / "t3code/tmp")
+        self.assertEqual(path.parent, physical / "tmp/t3code")
         self.assertEqual(info["path"], info["physical"])
         self.assertEqual(info["mode"], 0o700)
         self.assertEqual(info["uid"], os.getuid())
@@ -82,7 +82,7 @@ pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps({
 
     def test_empty_override_uses_default(self):
         info = self.captured(self.launch(env={**self.env, "TMPDIR": ""}))
-        self.assertEqual(Path(info["path"]).parent, self.cache / "t3code/tmp")
+        self.assertEqual(Path(info["path"]).parent, self.cache / "tmp/t3code")
 
     def test_missing_xdg_cache_uses_app_private_host_backing(self):
         for value in (None, ""):
@@ -95,7 +95,7 @@ pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps({
                 info = self.captured(self.launch(env=env))
                 self.assertEqual(
                     Path(info["path"]).parent,
-                    Path(env["HOME"]) / ".var/app/org.example.OtherApp/cache/t3code/tmp",
+                    Path(env["HOME"]) / ".var/app/org.example.OtherApp/cache/tmp/t3code",
                 )
 
     def test_explicit_override_is_preserved_and_never_cleaned_or_chmodded(self):
@@ -111,7 +111,7 @@ pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps({
                 self.assertEqual(info["path"], str(explicit))
                 self.assertEqual(info["mode"], mode)
                 self.assertTrue((explicit / "scratch").exists())
-                self.assertFalse((self.cache / "t3code/tmp").exists())
+                self.assertFalse((self.cache / "tmp/t3code").exists())
 
     def test_explicit_runtime_symlink_retains_codex_compatibility(self):
         runtime = self.root / "run/user/1000"
@@ -180,7 +180,7 @@ pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps({
         self.assertTrue((explicit / "marker").exists())
 
     def test_cleanup_leaves_other_sessions_and_old_files_alone(self):
-        parent = self.cache / "t3code/tmp"
+        parent = self.cache / "tmp/t3code"
         old = parent / "session.old"
         old.mkdir(parents=True)
         (old / "marker").touch()
