@@ -82,6 +82,15 @@ ACTIVE_PREVIEW_SPAWN_PATTERN = re.compile(
     rf'|(?:{IDENTIFIER}\.spawn\({IDENTIFIER}\((["\'`])/app/lib/t3-preview/launch\.mjs\2,\s*\[\s*'
     rf'`--t3-browser-executable=\$\{{{IDENTIFIER}\.executable\}}`,\s*(["\'`])--headless=new\3,)'
 )
+# Reviewed for v0.1.18: @microsoft/copilot-sdk starts the GitHub Copilot CLI
+# in its headless server mode. That is no browser launch, so only one use of
+# this exact argument list, in the module that defines the SDK's CLI launcher,
+# is exempt from the native headless boundary check.
+COPILOT_CLI_LAUNCHER_PATTERN = re.compile(r'async startCLIServer\(\)\s*\{')
+COPILOT_CLI_HEADLESS_PATTERN = re.compile(
+    r'\[\.\.\.this\.connectionExtraArgs,\s*'
+    r'(?P<flag>(?P<q>["\'`])--headless(?P=q)),\s*(?P=q)--no-auto-update(?P=q)\]'
+)
 MINIFIED_ADAPTER_IMPORT = (
     'import{isolatedPlaywright as __t3PreviewIsolatedPlaywright,'
     'stageUploads as __t3PreviewStageUploads,'
@@ -163,7 +172,13 @@ MINIFIED_SERVER_CONTRACTS = (
     (
         re.compile(
             rf'(?P<prefix>\bsaveDownload=async\((?P<tab>{IDENTIFIER}),(?P<dl>{IDENTIFIER})\)=>\{{'
-            rf'\s*let (?P<id>{IDENTIFIER})=[^,]+,(?P<dest>{IDENTIFIER})=[^.]+\.join\(downloadDir\((?P=tab)\),(?P=id)\)'
+            # The adapter trusts this destination, so the file name must be the
+            # random id. v0.1.18 may append the suggested extension, accepted
+            # only behind the reviewed check that keeps out path separators.
+            rf'\s*let (?P<id>{IDENTIFIER})={IDENTIFIER}\.randomUUID\(\),'
+            rf'(?:(?P<ext>{IDENTIFIER})={IDENTIFIER}\.extname\((?P=dl)\.suggestedFilename\(\)\)\.toLowerCase\(\),)?'
+            rf'(?P<dest>{IDENTIFIER})={IDENTIFIER}\.join\(downloadDir\((?P=tab)\),'
+            r'(?(ext)/\^\\\.\[a-z0-9\]\{1,10\}\$/\.test\((?P=ext)\)\?`\$\{(?P=id)\}\$\{(?P=ext)\}`:)(?P=id)\)'
             r'[\s\S]{0,400}?await )(?P=dl)\.saveAs\((?P=dest)\)'
         ),
         lambda match: (
@@ -404,24 +419,41 @@ PR_WATCH_COMPLETION_REPLACEMENTS = (
 MINIFIED_PR_WATCH_COMPLETION_CONTRACTS = (
     (
         re.compile(
-            rf'(?P<gateFailed>{IDENTIFIER})={IDENTIFIER}\.some\((?P<isFailed>{IDENTIFIER})\),'
+            rf'(?P<gateFailed>{IDENTIFIER})=(?P<gate>{IDENTIFIER})\.some\((?P<isFailed>{IDENTIFIER})\),'
             rf'(?P<newGate>{IDENTIFIER})={IDENTIFIER}\.some\((?P<c0>{IDENTIFIER})=>!(?P<known>{IDENTIFIER})\.includes\((?P=c0)\)\),'
             rf'(?P<owed>{IDENTIFIER})=!(?P=gateFailed)&&(?P=known)\.length>0\?'
             rf'(?P<checks>{IDENTIFIER})\.filter\((?P<c1>{IDENTIFIER})=>(?P=c1)\.required!==!0&&'
             rf'(?P<owedChecks>{IDENTIFIER})\.includes\((?P=c1)\.name\)\)\.map\((?P<c2>{IDENTIFIER})=>(?P=c2)\.name\):\[\],'
             rf'(?P<settled>{IDENTIFIER})=(?P<failed>{IDENTIFIER})\.length===0&&(?P<awaiting>{IDENTIFIER})\.length===0&&'
             rf'(?P=checks)\.every\((?P<c3>{IDENTIFIER})=>(?P=c3)\.status!==(?P<q1>["\'`])pending(?P=q1)\);'
-            rf'if\((?P=owedChecks)=(?P=owed),(?P<passedNow>{IDENTIFIER})&&\((?P=known)\.length===0\|\|(?P=newGate)\)\)'
-            r'[^;]+;'
+            # v0.1.18 keeps the owed list while an approval hold is known, and
+            # its passed branch is a block, not a single expression statement.
+            rf'if\((?P=owedChecks)=(?P<keepOwed>!(?P=gateFailed)&&(?P=known)\.length>0&&'
+            r'(?P=awaiting)\.length>0\?(?P=owedChecks):)?(?P=owed),'
+            rf'(?P<passedNow>{IDENTIFIER})&&\((?P=known)\.length===0\|\|(?P=newGate)\)\)'
+            r'(?:\{(?:[^{}]|\{[^{}]*\})*\}|[^;]+;)'
             rf'(?P<finished>else if\((?P=settled)&&(?P=owed)\.length>0\)(?P<changes>{IDENTIFIER})\.push\(\{{'
             r'kind:(?P<q2>["\'`])checks-passed(?P=q2),count:(?P=checks)\.length,required:!1\}\),)(?P=owedChecks)=\[\];'
         ),
         lambda match: match[0].replace(
             f'{match["owedChecks"]}.includes({match["c1"]}.name))',
-            f'({match["owedChecks"]}.includes({match["c1"]}.name)||{match["passedNow"]}&&{match["c1"]}.status==="pending"))',
+            f'({match["owedChecks"]}.includes({match["c1"]}.name)||'
+            # A workflow hold can mask a passed gate. The outer guard excludes failures.
+            + (f'({match["passedNow"]}||{match["awaiting"]}.length>0&&'
+               f'{match["gate"]}.every(__gate=>__gate.status!=="pending"))'
+               if match["keepOwed"] else match["passedNow"])
+            + f'&&{match["c1"]}.status==="pending"))',
+        ).replace(
+            # Keep previously owed names and late arrivals throughout an approval hold.
+            f'?{match["owedChecks"]}:{match["owed"]},',
+            f'?[...new Set([...{match["owedChecks"]},...{match["owed"]}])]:{match["owed"]},',
+            1 if match["keepOwed"] else 0,
         ).replace(
             match["finished"],
-            f'else if({match["passedNow"]}&&{match["owed"]}.length>0&&!{match["checks"]}.some(__check=>'
+            f'else if({match["passedNow"]}&&{match["owed"]}.length>0&&'
+            # Like upstream's own settled wake, wait while a known hold is open.
+            + (f'{match["awaiting"]}.length===0&&' if match["keepOwed"] else '')
+            + f'!{match["checks"]}.some(__check=>'
             f'{match["owed"]}.includes(__check.name)&&(__check.status==="pending"||__check.status==="action-required")))'
             f'{match["changes"]}.push({{kind:"remaining-checks-finished",'
             f'checks:{match["checks"]}.filter(__check=>'
@@ -607,7 +639,28 @@ _REGEX_PREFIX = frozenset((
     None, "=", "(", "[", "{", "${", ",", ";", ":", "!", "?", "&", "|", "+", "-",
     "*", "%", "~", "<", ">", "return", "throw", "case", "yield", "await", "default",
     "typeof", "void", "delete", "in", "of", "instanceof", "else", "do", "...",
+    "}block", ")control",
 ))
+# A ``{`` after these tokens opens an object literal or import/export list;
+# after anything else (``)``, ``=>``, ``;``, ``else``, a class name, ...) it
+# opens a block, and a ``/`` after the closing ``}`` starts a regex.
+_EXPRESSION_BRACE_PREFIX = (
+    _REGEX_PREFIX - {None, "{", ";", ">", "else", "do", "}block", ")control"}
+) | {"import", "export"}
+# A ``/`` straight after the ``)`` closing these statement headers starts a
+# regex as the statement body, e.g. ``for(let e of t)/^x/.test(e)&&...``.
+_CONTROL_KEYWORDS = frozenset(("if", "for", "while", "with"))
+# After these tokens ``function`` or ``class`` starts an expression, so a ``/``
+# after its body divides, e.g. ``const n=function(){}/2``. Elsewhere it starts
+# a declaration, whose body ends like any other block.
+_FUNCTION_EXPRESSION_PREFIX = (
+    _REGEX_PREFIX - {None, "{", ";", "else", "do", "default", "}block", ")control"}
+) | {"new", "extends"}
+_JS_GAP = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*\n)"
+# The lookaheads leave out property names and import/export specifiers.
+_FUNCTION_OR_CLASS = re.compile(
+    rf"(?:async{_JS_GAP}+function|function|class)(?![\w$])(?!{_JS_GAP}*(?:[:,}}=]|as(?![\w$])))"
+)
 
 
 def _quoted_end(source, start, quote):
@@ -622,7 +675,7 @@ def _quoted_end(source, start, quote):
     raise ValueError("Unterminated JavaScript literal while resolving module imports")
 
 
-def _scan_template_segment(source, start, template_stack, *, from_backtick):
+def _scan_template_segment(source, start, nesting, *, from_backtick):
     """Scan a template literal segment from opening `` ` `` or closing `` } ``."""
     index = start + 1
     while index < len(source):
@@ -632,7 +685,7 @@ def _scan_template_segment(source, start, template_stack, *, from_backtick):
             kind = "static_template" if from_backtick else "template_tail"
             return kind, source[start + 1:index], start, index + 1
         elif source.startswith("${", index):
-            template_stack.append(1)
+            nesting.append("${")
             kind = "template_head" if from_backtick else "template_middle"
             return kind, source[start + 1:index], start, index + 2
         else:
@@ -640,13 +693,18 @@ def _scan_template_segment(source, start, template_stack, *, from_backtick):
     raise ValueError("Unterminated JavaScript literal while resolving module imports")
 
 
-def _next_js_token(source, index, previous, template_stack):
+def _next_js_token(source, index, previous, nesting):
     """Read enough JavaScript lexical structure to ignore non-code imports.
 
     This reads the bundler's literal ESM imports; it does not evaluate dynamic
     expressions. Template text segments, comments, quoted strings, and regular
     expressions cannot manufacture an import edge, while expressions inside
-    ``${...}`` are tokenized normally via ``template_stack``.
+    ``${...}`` are tokenized normally. ``nesting`` records every open
+    ``${``, ``{`` and ``(`` and what kind it is, so a closing ``}`` either
+    resumes a template or ends a block or object literal, and ``)`` ends a
+    statement header or an expression. A ``/`` after a block or statement
+    header starts a regex; after an object literal or expression it divides.
+    A function or class expression adds ``value_body`` until its body opens.
     """
     while index < len(source):
         char = source[index]
@@ -663,7 +721,7 @@ def _next_js_token(source, index, previous, template_stack):
         else:
             break
     if index == len(source):
-        if template_stack:
+        if "${" in nesting:
             raise ValueError("Unterminated template expression while resolving module imports")
         return "end", "", index, index
     char = source[index]
@@ -671,16 +729,24 @@ def _next_js_token(source, index, previous, template_stack):
         end = _quoted_end(source, index, char)
         return "string", source[index + 1:end - 1], index, end
     if char == "`":
-        return _scan_template_segment(source, index, template_stack, from_backtick=True)
-    if char == "}" and template_stack:
-        template_stack[-1] -= 1
-        if template_stack[-1] == 0:
-            template_stack.pop()
-            return _scan_template_segment(source, index, template_stack, from_backtick=False)
-        return "code", "}", index, index + 1
-    if char == "{" and template_stack:
-        template_stack[-1] += 1
+        return _scan_template_segment(source, index, nesting, from_backtick=True)
+    if char == "}" and nesting and nesting[-1] in ("${", "block", "expression"):
+        opened = nesting.pop()
+        if opened == "${":
+            return _scan_template_segment(source, index, nesting, from_backtick=False)
+        return ("block_end" if opened == "block" else "code"), "}", index, index + 1
+    if char == "{":
+        if nesting and nesting[-1] == "value_body":
+            nesting[-1] = "expression"
+        else:
+            nesting.append("expression" if previous in _EXPRESSION_BRACE_PREFIX else "block")
         return "code", "{", index, index + 1
+    if char == ")" and nesting and nesting[-1] in ("(", "(control"):
+        opened = nesting.pop()
+        return ("control_end" if opened == "(control" else "code"), ")", index, index + 1
+    if char == "(":
+        nesting.append("(control" if previous in _CONTROL_KEYWORDS else "(")
+        return "code", "(", index, index + 1
     if char == "/" and previous in _REGEX_PREFIX:
         start = index
         index += 1
@@ -705,6 +771,8 @@ def _next_js_token(source, index, previous, template_stack):
         raise ValueError("Unterminated JavaScript regular expression")
     word = _WORD.match(source, index)
     if word:
+        if previous in _FUNCTION_EXPRESSION_PREFIX and _FUNCTION_OR_CLASS.match(source, index):
+            nesting.append("value_body")
         return "code", word.group(), index, word.end()
     for operator in ("...", "++", "--", "?."):
         if source.startswith(operator, index):
@@ -715,6 +783,10 @@ def _next_js_token(source, index, previous, template_stack):
 def _token_context(kind, value, previous):
     if kind in ("template_head", "template_middle"):
         return "${"
+    if kind == "block_end":
+        return "}block"
+    if kind == "control_end":
+        return ")control"
     if kind != "code" or (previous in (".", "?.") and _WORD.fullmatch(value)):
         return "<value>"
     return value
@@ -728,10 +800,12 @@ def _syntax_offsets(source, wanted):
     found = set()
     index = 0
     previous = None
-    template_stack = []
+    nesting = []
     while index <= last and index < len(source):
-        kind, value, start, index = _next_js_token(source, index, previous, template_stack)
-        if kind in ("code", "string", "static_template", "template_head") and start in wanted:
+        kind, value, start, index = _next_js_token(source, index, previous, nesting)
+        if kind in (
+            "code", "block_end", "control_end", "string", "static_template", "template_head",
+        ) and start in wanted:
             found.add(start)
         previous = _token_context(kind, value, previous)
     return found
@@ -793,9 +867,9 @@ def module_imports(source):
     declaration = None
     candidate = None
     braces = 0
-    template_stack = []
+    nesting = []
     while index < len(source):
-        kind, value, _, index = _next_js_token(source, index, previous, template_stack)
+        kind, value, _, index = _next_js_token(source, index, previous, nesting)
         if declaration == "import":
             if kind == "string":
                 dependencies.add(value)
@@ -820,7 +894,7 @@ def module_imports(source):
         elif declaration == "static":
             if kind == "code" and value == "{":
                 braces += 1
-            elif kind == "code" and value == "}":
+            elif kind in ("code", "block_end") and value == "}":
                 braces -= 1
             elif kind == "code" and value == "from" and braces == 0 and previous != "as":
                 declaration = "from"
@@ -912,7 +986,20 @@ def _check_browser_boundaries(modules, paths, server):
         raise ValueError("Expected exactly one reviewed Playwright dependency boundary in the live server")
 
     headless_pattern = re.compile(r'''(?P<quote>["'`])--headless(?:=[^"'`]*)?(?P=quote)''')
-    headless_owners = [name for name in paths for _ in syntax_matches(modules[name], headless_pattern)]
+    reviewed_cli_launches = [
+        (name, match.start("flag"))
+        for name in paths
+        for match in syntax_matches(modules[name], COPILOT_CLI_HEADLESS_PATTERN)
+        if len(syntax_matches(modules[name], COPILOT_CLI_LAUNCHER_PATTERN)) == 1
+    ]
+    if len(reviewed_cli_launches) > 1:
+        raise ValueError("Expected at most one reviewed Copilot CLI native headless launch boundary")
+    headless_owners = [
+        name
+        for name in paths
+        for match in syntax_matches(modules[name], headless_pattern)
+        if (name, match.start()) not in reviewed_cli_launches
+    ]
     if headless_owners != [server]:
         raise ValueError("Expected exactly one reviewed native headless launch boundary in the live server")
 
@@ -921,8 +1008,13 @@ def resolve_modules(modules):
     """Share the live module/source map with disposable runtime instrumentation."""
     dependencies = {}
     active = active_module_paths(modules, _dependencies=dependencies)
+    # Up to v0.1.17 the server module exports ``runServer``; from v0.1.18 it
+    # exports ``layerApplication``, which ``serverCommand`` imports lazily.
     server = _unique_module(modules, active, (
-        re.compile(rf"\bexport\s*\{{(?:[^}}]*[,\s])?(?:runServer|{IDENTIFIER}\s+as\s+runServer)(?:[,\s][^}}]*)?\}}"),
+        re.compile(
+            rf"\bexport\s*\{{(?:[^}}]*[,\s])?(?:{IDENTIFIER}\s+as\s+)?(?:runServer|layerApplication)"
+            rf"(?:[,\s][^}}]*)?\}}"
+        ),
         re.compile(r"\bloadPlaywright\s*=\s*\(\)\s*=>"),
         ACTIVE_PREVIEW_SPAWN_PATTERN,
     ), "preview server")
@@ -946,12 +1038,24 @@ def resolve_modules(modules):
     # runtime actually imported by the selected server can carry these patches.
     server_paths = active_module_paths(modules, server, _dependencies=dependencies)
     _check_browser_boundaries(modules, server_paths, server)
+    # v0.1.18 adds a second ``x=y.notification?.source.kind`` read in
+    # reportsBackgroundWork (``let u=t.notification?.source.kind;return ...``);
+    # only the routing site counts.
     runtime = _unique_module(modules, server_paths, (
-        re.compile(rf"\b{IDENTIFIER}\s*=\s*{IDENTIFIER}\.notification\?\.source\.kind\b"),
+        re.compile(
+            rf"\b{IDENTIFIER}\s*=\s*{IDENTIFIER}\.notification\?\.source\.kind\b(?!\s*;\s*return\b)"
+        ),
         re.compile(r"\bmakeDeviceHubOperations\s*="),
-        "function evaluatePullRequestWatch(",
     ), "PR watch / Android runtime")
-    return {"server": server, "runtime": runtime, "active_paths": active, "sources": modules}
+    # Up to v0.1.17 the PR watch evaluation lives in the runtime module; from
+    # v0.1.18 it is a separate pullRequestWatch chunk.
+    pr_watch = _unique_module(modules, server_paths, (
+        "function evaluatePullRequestWatch(",
+    ), "PR watch evaluation")
+    return {
+        "server": server, "runtime": runtime, "pr_watch": pr_watch,
+        "active_paths": active, "sources": modules,
+    }
 
 
 def resolve_archive(filename):
@@ -1100,8 +1204,14 @@ def patch_desktop_safe_storage(source):
     return source[:match.start()] + rewritten_block + source[match.end():]
 
 
-def _run_patch_subsystems(sources, server, runtime, desktop_main=None):
-    """Run Preview, PR watch, Android, and Secret storage patchers, collecting all failures."""
+def _run_patch_subsystems(sources, server, runtime, desktop_main=None, pr_watch=None):
+    """Run Preview, PR watch, Android, and Secret storage patchers, collecting all failures.
+
+    ``pr_watch`` names the module with the PR watch evaluation when it is not
+    the runtime module itself (v0.1.18 and later).
+    """
+    if pr_watch is None:
+        pr_watch = runtime
     errors = []
     server_patched = None
     try:
@@ -1109,14 +1219,14 @@ def _run_patch_subsystems(sources, server, runtime, desktop_main=None):
     except (ValueError, KeyError, IndexError) as error:
         errors.append(f"Preview: {error}")
 
-    pr_watch_patched = None
+    patched_sources = {}
     try:
-        pr_watch_patched = patch_pr_watch_completion(sources[runtime])
+        patched_sources[pr_watch] = patch_pr_watch_completion(sources[pr_watch])
     except (ValueError, KeyError, IndexError) as error:
         errors.append(f"PR watch: {error}")
     try:
-        pr_watch_patched = patch_pr_watch_delivery(
-            sources[runtime] if pr_watch_patched is None else pr_watch_patched
+        patched_sources[runtime] = patch_pr_watch_delivery(
+            patched_sources.get(runtime, sources[runtime])
         )
     except (ValueError, KeyError, IndexError) as error:
         errors.append(f"PR watch: {error}")
@@ -1143,10 +1253,10 @@ def _run_patch_subsystems(sources, server, runtime, desktop_main=None):
     if errors:
         raise ValueError("\n".join(errors))
 
-    runtime_patched = patch_android_device_operations(pr_watch_patched)
+    patched_sources[runtime] = patch_android_device_operations(patched_sources[runtime])
     return {
         server: server_patched.encode(),
-        runtime: runtime_patched.encode(),
+        **{name: source.encode() for name, source in patched_sources.items()},
         DESKTOP_MAIN: desktop_main_patched.encode(),
     }
 
@@ -1158,7 +1268,8 @@ def patch_archive(filename, *, check=False):
     # Resolve and validate every patch in memory first. A changed contract must
     # leave the complete original archive untouched, including its integrity.
     replacements = _run_patch_subsystems(
-        resolved["sources"], resolved["server"], resolved["runtime"], desktop_main
+        resolved["sources"], resolved["server"], resolved["runtime"], desktop_main,
+        resolved["pr_watch"],
     )
     if not check:
         rewrite_archive(archive, replacements)

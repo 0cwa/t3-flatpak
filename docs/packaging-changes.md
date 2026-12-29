@@ -35,7 +35,9 @@ browser-isolation boundaries, see [`flatpak-security.md`](flatpak-security.md).
     with Flatpak setup instructions.
   - **PR watch:** tracks and reports optional checks that appear late after
     required checks pass (`remaining-checks-finished`), and validates upstream's
-    goal-delivery routing contract.
+    goal-delivery routing contract. From v0.1.18 the evaluation lives in its
+    own `pullRequestWatch` chunk, and the late wake also waits while a known
+    approval hold is open, as upstream's own settled wake does.
 
 ## Launcher (`startt3code`)
 

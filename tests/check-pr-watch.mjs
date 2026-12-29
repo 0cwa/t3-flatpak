@@ -56,6 +56,8 @@ await runPromise(t.gen(function* () {
     t.provideService(t.OrchestratorV2, engine), t.provideService(t.ProjectionStoreV2, projections),
     t.provideService(t.PullRequestService, pullRequests),
     t.provideService(t.SecureRandom, { uuidV4: () => t.succeed(`test-${++uuid}`) }),
+    // From v0.1.18 the reactor reads merge and close commands agents ran.
+    ...(t.AgentPullRequestEnds ? [t.provideService(t.AgentPullRequestEnds, { byThread: new Map() })] : []),
   );
   let reactor = yield* make();
   yield* reactor.sweep;
@@ -169,6 +171,35 @@ await runPromise(t.gen(function* () {
     }
     return counts;
   };
+  // From v0.1.18 an approval hold defers the remaining-checks wake.
+  if (t.AgentPullRequestEnds) {
+    const run = "https://github.com/test/repo/actions/runs/2";
+    const workflow = { name: "Release", status: "action-required", url: run,
+      description: "A maintainer must approve this workflow before it can run." };
+    const job = { ...optional("Deploy", "action-required"), url: `${run}/job/3` };
+    const cleared = { ...job, status: "success" };
+    // A pending Actions job or a missing URL would keep the workflow hold open.
+    const pending = { ...optional("Lint", "pending"), url: "https://ci.example.com/lint" };
+    const done = { ...pending, status: "success" };
+    for (const held of [job, workflow]) {
+      for (const lintFinishesFirst of [true, false]) {
+        assert.deepEqual(yield* replay([
+          ["success"],
+          ["success", held],
+          ["success", held, pending],
+          lintFinishesFirst ? ["success", held, done] : ["success", cleared, pending],
+          ["success", cleared, done],
+          ["success", cleared, done],
+        ]), [1, 2, 2, 2, 3, 3], `Wait for ${held.name} approval and Lint, then wake once`);
+        assert.match(wakes[2].text, /Remaining checks finished/);
+        assert.match(wakes[2].text, /Lint: success/);
+      }
+    }
+    for (const gate of ["pending", "failure"]) {
+      yield* replay([["success"], ["success", workflow], [gate, workflow, pending]]);
+      assert(!watch.owedChecks.includes("Lint"), `Do not track Lint while build is ${gate}`);
+    }
+  }
   assert.deepEqual(yield* replay([
     ["success", optional("Lint", "pending")],
     ["failure", optional("Lint", "pending")],
